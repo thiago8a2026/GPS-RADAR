@@ -5,26 +5,24 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
-import com.example.root.RootManager
-import com.example.root.RootStatus
+import com.example.xposed.XposedHookStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class SystemGpsAlignmentStatus(
     val isMasterLocationEnabled: Boolean,
     val hasFineLocationPermission: Boolean,
-    val isRootGranted: Boolean,
-    val isAppOpsMockAllowed: Boolean,
-    val locationMode: Int?,
+    val isXposedModuleActive: Boolean,
+    val isWorldReadableReady: Boolean,
     val summary: String
 ) {
     val isFullyAligned: Boolean
-        get() = isMasterLocationEnabled && hasFineLocationPermission && isRootGranted && isAppOpsMockAllowed
+        get() = isMasterLocationEnabled && (isXposedModuleActive || isWorldReadableReady)
 }
 
 /**
- * Diagnóstico y preparación del sistema de ubicación del teléfono para evitar conflictos
- * entre el GPS real (GNSS / Red / Fused) y la ubicación simulada.
+ * Diagnóstico no bloqueante del sistema de ubicación y estado del módulo Xposed / LSPosed.
+ * No solicita ni ejecuta comandos root (`su`).
  */
 object GpsAlignmentHelper {
 
@@ -39,51 +37,29 @@ object GpsAlignmentHelper {
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
-        val rootGranted = RootManager.rootState.value.status == RootStatus.GRANTED
-        var appOpsAllowed = false
-        var locMode: Int? = null
-
-        if (rootGranted) {
-            val appOpsOut = RootManager.executeCommand(
-                "appops get ${context.packageName} android:mock_location",
-                timeoutMs = 2_000L
-            )
-            appOpsAllowed = appOpsOut.isSuccess && appOpsOut.output.contains("allow", ignoreCase = true)
-
-            val modeOut = RootManager.executeCommand(
-                "settings get secure location_mode",
-                timeoutMs = 2_000L
-            )
-            locMode = modeOut.output.trim().toIntOrNull()
-        }
+        val xposedState = XposedHookStatus.inspect(context)
 
         val summary = when {
-            !isLocationEnabled -> "Activa la Ubicación del teléfono para que las apps lean el GPS simulado"
-            !hasFine -> "Concede permiso de Ubicación precisa a GPS ANTHI"
-            !rootGranted -> "Autoriza permiso SU en Magisk para alinear AppOps y proveedores"
-            !appOpsAllowed -> "AppOps mock_location se habilitará automáticamente al pulsar Play"
-            else -> "GPS del sistema alineado (GPS + Network + Fused listos)"
+            !isLocationEnabled ->
+                "Activa la Ubicación del teléfono para que las apps procesen el GPS simulado"
+            xposedState.isGhostModeReady ->
+                "LSPosed Fantasma listo • Coordenadas publicadas sin root ni Mock Locations"
+            xposedState.isModuleActive ->
+                "LSPosed activo • Publicando coordenadas al scope configurado"
+            xposedState.isWorldReadableSupported ->
+                "XSharedPreferences listo • Marca android, GMS y tus apps en LSPosed"
+            !hasFine ->
+                "Concede permiso de Ubicación para centrar el mapa (opcional para Play/Stop)"
+            else ->
+                "Modo Xposed listo • Activa GPS ANTHI en LSPosed para inyectar en apps objetivo"
         }
 
         SystemGpsAlignmentStatus(
             isMasterLocationEnabled = isLocationEnabled,
             hasFineLocationPermission = hasFine,
-            isRootGranted = rootGranted,
-            isAppOpsMockAllowed = appOpsAllowed,
-            locationMode = locMode,
+            isXposedModuleActive = xposedState.isModuleActive,
+            isWorldReadableReady = xposedState.isWorldReadableSupported,
             summary = summary
-        )
-    }
-
-    suspend fun prepareRootLocationEnvironment(packageName: String): Boolean {
-        val appOps = RootManager.enableAppOpsMockLocation(packageName)
-        return appOps.isSuccess
-    }
-
-    suspend fun restoreRootLocationEnvironment(packageName: String) {
-        RootManager.executeCommand(
-            "appops set $packageName android:mock_location default 2>/dev/null || true",
-            timeoutMs = 2_000L
         )
     }
 }

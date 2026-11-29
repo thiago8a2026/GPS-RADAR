@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Security
@@ -73,7 +72,6 @@ import androidx.compose.ui.unit.sp
 import com.example.navigation.CoverageRadiusOption
 import com.example.navigation.LatLngPoint
 import com.example.navigation.RouteTraversalMode
-import com.example.root.RootStatus
 import com.example.ui.components.OsmMapView
 import com.example.ui.theme.ActiveGreen
 import com.example.ui.theme.CardSurface
@@ -91,8 +89,7 @@ import java.util.Locale
 @Composable
 fun GpsAnthiMainScreen(
     uiState: GpsAnthiUiState,
-    onVerifyRootClicked: () -> Unit,
-    onRetryRootClicked: () -> Unit,
+    onRefreshXposedClicked: () -> Unit,
     onControlModeChanged: (ControlTabMode) -> Unit,
     onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
     onLatInputChanged: (String) -> Unit,
@@ -133,15 +130,14 @@ fun GpsAnthiMainScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Barra superior flotante: GPS ANTHI + Estado Root + LSPosed Fantasma + Botón SU
+        // 2. Barra superior flotante: GPS ANTHI + Estado LSPosed/Xposed + Botón Verificar
         TopStatusCard(
-            rootStatus = uiState.rootDiagnostics.status,
-            rootStatusLabel = uiState.rootStatusLabel,
             xposedLabel = uiState.xposedStatus.frameworkLabel,
             isXposedActive = uiState.xposedStatus.isModuleActive,
+            isWorldReadableReady = uiState.xposedStatus.isWorldReadableSupported,
             alignmentSummary = uiState.gpsAlignment?.summary,
             isAligned = uiState.gpsAlignment?.isFullyAligned == true,
-            onVerifyRootClicked = onVerifyRootClicked,
+            onRefreshXposedClicked = onRefreshXposedClicked,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBars)
@@ -173,7 +169,6 @@ fun GpsAnthiMainScreen(
                 uiState = uiState,
                 onControlModeChanged = onControlModeChanged,
                 onCoverageRadiusSelected = onCoverageRadiusSelected,
-                onRetryRootClicked = onRetryRootClicked,
                 onLatInputChanged = onLatInputChanged,
                 onLngInputChanged = onLngInputChanged,
                 onApplyCoordinatesClicked = {
@@ -202,21 +197,19 @@ fun GpsAnthiMainScreen(
 
 @Composable
 private fun TopStatusCard(
-    rootStatus: RootStatus,
-    rootStatusLabel: String,
     xposedLabel: String,
     isXposedActive: Boolean,
+    isWorldReadableReady: Boolean,
     alignmentSummary: String?,
     isAligned: Boolean,
-    onVerifyRootClicked: () -> Unit,
+    onRefreshXposedClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val statusColor = when (rootStatus) {
-        RootStatus.GRANTED -> ActiveGreen
-        RootStatus.CHECKING -> WarningAmber
-        RootStatus.DENIED, RootStatus.NOT_ROOTED, RootStatus.TIMEOUT -> CriticalRed
+    val xposedColor = when {
+        isXposedActive -> ActiveGreen
+        isWorldReadableReady -> CyberCyan
+        else -> WarningAmber
     }
-    val xposedColor = if (isXposedActive) ActiveGreen else TextSecondary
 
     Card(
         modifier = modifier.testTag("top_status_card"),
@@ -245,82 +238,47 @@ private fun TopStatusCard(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (rootStatus == RootStatus.CHECKING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(10.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = WarningAmber
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(statusColor)
-                                )
-                            }
-                            Text(
-                                text = rootStatusLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = statusColor,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("tv_root_status")
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(xposedColor)
-                            )
-                            Text(
-                                text = xposedLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = xposedColor,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("tv_xposed_status")
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(xposedColor)
+                        )
+                        Text(
+                            text = xposedLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = xposedColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("tv_xposed_status")
+                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
 
                 FilledTonalButton(
-                    onClick = onVerifyRootClicked,
-                    enabled = rootStatus != RootStatus.CHECKING,
+                    onClick = onRefreshXposedClicked,
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = CardSurface,
                         contentColor = CyberCyan
                     ),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag("btn_check_root")
+                        .testTag("btn_refresh_xposed")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Security,
-                        contentDescription = "Verificar acceso root SU",
+                        contentDescription = "Actualizar estado del módulo LSPosed",
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "SU", fontWeight = FontWeight.Bold)
+                    Text(text = "LSPosed", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -329,7 +287,7 @@ private fun TopStatusCard(
                 Text(
                     text = alignmentSummary,
                     fontSize = 11.sp,
-                    color = if (isAligned) ActiveGreen.copy(alpha = 0.9f) else WarningAmber,
+                    color = if (isAligned) ActiveGreen.copy(alpha = 0.9f) else CyberCyan.copy(alpha = 0.85f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -391,7 +349,6 @@ private fun BottomControlCard(
     uiState: GpsAnthiUiState,
     onControlModeChanged: (ControlTabMode) -> Unit,
     onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
-    onRetryRootClicked: () -> Unit,
     onLatInputChanged: (String) -> Unit,
     onLngInputChanged: (String) -> Unit,
     onApplyCoordinatesClicked: () -> Unit,
@@ -936,43 +893,12 @@ private fun BottomControlCard(
                     )
 
                     AnimatedVisibility(visible = uiState.feedbackMessage != null) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                        ) {
-                            Text(
-                                text = uiState.feedbackMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = WarningAmber
-                            )
-                            if (uiState.canRetryRootPermission) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = onRetryRootClicked,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("btn_retry_root")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = "Reintentar permiso Root",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Reintentar permiso Root",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = uiState.feedbackMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarningAmber,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
                     }
                 }
             }

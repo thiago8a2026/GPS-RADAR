@@ -7,14 +7,14 @@ import com.example.navigation.CoverageRadiusOption
 import com.example.navigation.LatLngPoint
 import com.example.navigation.OsrmRoutingService
 import com.example.navigation.RouteTraversalMode
-import com.example.root.RootDiagnostics
-import com.example.root.RootManager
-import com.example.root.RootStatus
+import com.example.navigation.SimulationEngine
 import com.example.service.GpsAlignmentHelper
 import com.example.service.LocationSpooferService
 import com.example.service.SystemGpsAlignmentStatus
 import com.example.xposed.XposedDiagnosticState
 import com.example.xposed.XposedHookStatus
+import com.example.xposed.XposedSpoofSnapshot
+import com.example.xposed.XposedStateBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,20 +50,23 @@ data class GpsAnthiUiState(
     val isSimulating: Boolean = false,
     val zoomLevel: Double = 16.0,
     val recenterNonce: Int = 0,
-    val rootDiagnostics: RootDiagnostics = RootDiagnostics(),
     val xposedStatus: XposedDiagnosticState = XposedDiagnosticState(
         isModuleActive = false,
         isWorldReadableSupported = false,
-        frameworkLabel = "LSPosed: Inactivo"
+        frameworkLabel = "Modo Xposed / LSPosed (sin su)"
     ),
     val gpsAlignment: SystemGpsAlignmentStatus? = null,
     val feedbackMessage: String? = null
 ) {
     val activeEngineLabel: String
         get() = when {
-            !isSimulating -> "Servicio: Inactivo"
-            isGhostModeActive -> "Servicio: Activo (Fantasma LSPosed)"
-            else -> "Servicio: Activo (Root Mock)"
+            !isSimulating -> if (xposedStatus.isModuleActive) {
+                "Motor: LSPosed Fantasma listo (sin su)"
+            } else {
+                "Motor: Puente Xposed / LSPosed (sin su)"
+            }
+            isGhostModeActive -> "Servicio: Activo (LSPosed Fantasma)"
+            else -> "Servicio: Activo (Puente Xposed publicado)"
         }
 
     val spoofStatusText: String
@@ -96,22 +99,9 @@ data class GpsAnthiUiState(
             if (controlMode == ControlTabMode.COVERAGE_RADIUS) {
                 "Inactivo • Radio listo: ${selectedCoverageRadius.label}"
             } else {
-                "Estado: Inactivo"
+                "Estado: Inactivo • Listo para Play"
             }
         }
-
-    val rootStatusLabel: String
-        get() = when (rootDiagnostics.status) {
-            RootStatus.CHECKING -> "Root: Verificando..."
-            RootStatus.GRANTED -> "Root: Concedido"
-            RootStatus.DENIED -> "Root: Denegado"
-            RootStatus.NOT_ROOTED -> "Sin Root"
-            RootStatus.TIMEOUT -> "Root: Timeout"
-        }
-
-    val canRetryRootPermission: Boolean
-        get() = rootDiagnostics.status != RootStatus.GRANTED &&
-            rootDiagnostics.status != RootStatus.CHECKING
 }
 
 class GpsAnthiViewModel(application: Application) : AndroidViewModel(application) {
@@ -120,25 +110,7 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<GpsAnthiUiState> = _uiState.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            RootManager.rootState.collect { diagnostics ->
-                _uiState.update { current ->
-                    current.copy(
-                        rootDiagnostics = diagnostics,
-                        feedbackMessage = if (diagnostics.status == RootStatus.GRANTED &&
-                            current.feedbackMessage?.contains("root", ignoreCase = true) == true
-                        ) {
-                            null
-                        } else {
-                            current.feedbackMessage
-                        }
-                    )
-                }
-                if (diagnostics.status == RootStatus.GRANTED) {
-                    refreshGpsAlignment()
-                }
-            }
-        }
+        restoreLastBridgeCoordinatesIfAvailable()
         viewModelScope.launch {
             LocationSpooferService.serviceState.collect { serviceState ->
                 _uiState.update { current ->
@@ -171,33 +143,29 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
-        refreshGpsAlignment()
+        refreshXposedStatus()
     }
 
-    fun refreshGpsAlignment() {
+    private fun restoreLastBridgeCoordinatesIfAvailable() {
+        val snapshot = XposedStateBridge.readLocalState(getApplication()) ?: return
+        val restored = LatLngPoint(snapshot.latitude, snapshot.longitude)
+        _uiState.update {
+            it.copy(
+                targetPoint = restored,
+                coverageCenter = restored,
+                pointA = restored,
+                latInput = "%.6f".format(Locale.US, restored.latitude),
+                lngInput = "%.6f".format(Locale.US, restored.longitude),
+                isSimulating = snapshot.isActive || it.isSimulating
+            )
+        }
+    }
+
+    fun refreshXposedStatus() {
         viewModelScope.launch {
             val status = GpsAlignmentHelper.inspectAlignment(getApplication())
             val xposed = XposedHookStatus.inspect(getApplication())
             _uiState.update { it.copy(gpsAlignment = status, xposedStatus = xposed) }
-        }
-    }
-
-    fun onVerifyRootClicked() {
-        onRetryRootPermissionClicked()
-    }
-
-    fun onRetryRootPermissionClicked() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(feedbackMessage = null) }
-            val diagnostics = RootManager.verifyRootAccess(forceRefresh = true)
-            refreshGpsAlignment()
-            if (diagnostics.status != RootStatus.GRANTED && !XposedHookStatus.isModuleActive()) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "${diagnostics.message}. Verifica Magisk (Superusuario / DenyList) y vuelve a intentar."
-                    )
-                }
-            }
         }
     }
 
@@ -293,6 +261,19 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
         if (state.isSimulating && state.controlMode == ControlTabMode.FIXED_POINT) {
             val context = getApplication<Application>()
+            XposedStateBridge.writeState(
+                context = context,
+                snapshot = XposedSpoofSnapshot(
+                    isActive = true,
+                    latitude = clampedLat,
+                    longitude = clampedLng,
+                    altitude = DEFAULT_ALTITUDE_METERS,
+                    bearing = 0f,
+                    speedMps = 0f,
+                    accuracy = state.currentAccuracyMeters,
+                    jitterEnabled = true
+                )
+            )
             context.startService(
                 LocationSpooferService.createUpdateIntent(context, clampedLat, clampedLng)
             )
@@ -342,6 +323,19 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
         if (wasSimulating && state.controlMode == ControlTabMode.FIXED_POINT) {
             val context = getApplication<Application>()
+            XposedStateBridge.writeState(
+                context = context,
+                snapshot = XposedSpoofSnapshot(
+                    isActive = true,
+                    latitude = parsedLat,
+                    longitude = parsedLng,
+                    altitude = DEFAULT_ALTITUDE_METERS,
+                    bearing = 0f,
+                    speedMps = 0f,
+                    accuracy = state.currentAccuracyMeters,
+                    jitterEnabled = true
+                )
+            )
             context.startService(
                 LocationSpooferService.createUpdateIntent(context, parsedLat, parsedLng)
             )
@@ -461,68 +455,104 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        viewModelScope.launch {
-            // Fuerza Shell.getShell { ... } + comando "id" si aún no hay shell root activa
-            val diagnostics = RootManager.verifyRootAccess(
-                forceRefresh = !RootManager.hasActiveRootShell()
-            )
-            refreshGpsAlignment()
-            val lsposedReady = XposedHookStatus.isModuleActive()
-            if (diagnostics.status != RootStatus.GRANTED && !lsposedReady) {
-                _uiState.update {
-                    it.copy(
-                        isSimulating = false,
-                        feedbackMessage = "Se requiere acceso root (su / Magisk) o LSPosed activo. (${diagnostics.message})"
+        val latest = _uiState.value
+        val context = getApplication<Application>()
+
+        // Publica de inmediato al puente Xposed/LSPosed sin bloquear ni exigir permiso `su`
+        when (latest.controlMode) {
+            ControlTabMode.COVERAGE_RADIUS -> {
+                XposedStateBridge.writeState(
+                    context = context,
+                    snapshot = XposedSpoofSnapshot(
+                        isActive = true,
+                        latitude = latest.coverageCenter.latitude,
+                        longitude = latest.coverageCenter.longitude,
+                        altitude = DEFAULT_ALTITUDE_METERS,
+                        bearing = 0f,
+                        speedMps = latest.selectedCoverageRadius.speedMetersPerSecond,
+                        accuracy = latest.currentAccuracyMeters,
+                        jitterEnabled = false
                     )
-                }
-                return@launch
+                )
+                LocationSpooferService.startCoverageRadius(
+                    context = context,
+                    center = latest.coverageCenter,
+                    radiusOption = latest.selectedCoverageRadius
+                )
             }
 
-            val latest = _uiState.value
-            val context = getApplication<Application>()
-            when (latest.controlMode) {
-                ControlTabMode.COVERAGE_RADIUS -> {
-                    LocationSpooferService.startCoverageRadius(
-                        context = context,
-                        center = latest.coverageCenter,
-                        radiusOption = latest.selectedCoverageRadius
+            ControlTabMode.ROAD_ROUTE -> {
+                val first = latest.routePoints[0]
+                val second = latest.routePoints[1]
+                val initialBearing = SimulationEngine.calculateBearingDegrees(first, second)
+                XposedStateBridge.writeState(
+                    context = context,
+                    snapshot = XposedSpoofSnapshot(
+                        isActive = true,
+                        latitude = first.latitude,
+                        longitude = first.longitude,
+                        altitude = DEFAULT_ALTITUDE_METERS,
+                        bearing = initialBearing,
+                        speedMps = latest.speedKmh / 3.6f,
+                        accuracy = 3.8f,
+                        jitterEnabled = true
                     )
-                }
+                )
+                LocationSpooferService.startRoute(
+                    context = context,
+                    routePoints = latest.routePoints,
+                    speedKmh = latest.speedKmh,
+                    traversalMode = latest.traversalMode
+                )
+            }
 
-                ControlTabMode.ROAD_ROUTE -> {
-                    LocationSpooferService.startRoute(
-                        context = context,
-                        routePoints = latest.routePoints,
-                        speedKmh = latest.speedKmh,
-                        traversalMode = latest.traversalMode
-                    )
-                }
-
-                ControlTabMode.FIXED_POINT -> {
-                    LocationSpooferService.start(
-                        context = context,
+            ControlTabMode.FIXED_POINT -> {
+                XposedStateBridge.writeState(
+                    context = context,
+                    snapshot = XposedSpoofSnapshot(
+                        isActive = true,
                         latitude = latest.targetPoint.latitude,
-                        longitude = latest.targetPoint.longitude
+                        longitude = latest.targetPoint.longitude,
+                        altitude = DEFAULT_ALTITUDE_METERS,
+                        bearing = 0f,
+                        speedMps = 0f,
+                        accuracy = 3.8f,
+                        jitterEnabled = true
                     )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    isSimulating = true,
-                    feedbackMessage = null
+                )
+                LocationSpooferService.start(
+                    context = context,
+                    latitude = latest.targetPoint.latitude,
+                    longitude = latest.targetPoint.longitude
                 )
             }
         }
+
+        _uiState.update {
+            it.copy(
+                isSimulating = true,
+                isGhostModeActive = XposedHookStatus.isModuleActive() ||
+                    XposedHookStatus.isWorldReadableSupported(context),
+                feedbackMessage = null
+            )
+        }
+        refreshXposedStatus()
     }
 
     fun onStopClicked() {
-        LocationSpooferService.stop(getApplication())
+        val context = getApplication<Application>()
+        XposedStateBridge.clearState(context)
+        LocationSpooferService.stop(context)
         _uiState.update {
             it.copy(
                 isSimulating = false,
                 feedbackMessage = null
             )
         }
-        refreshGpsAlignment()
+        refreshXposedStatus()
+    }
+
+    private companion object {
+        const val DEFAULT_ALTITUDE_METERS = 960.0
     }
 }

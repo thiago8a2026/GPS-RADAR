@@ -25,7 +25,7 @@ object XposedHookStatus {
 
     @Keep
     @JvmStatic
-    fun getHookFrameworkName(): String = "Inactivo"
+    fun getHookFrameworkName(): String = "Puente Xposed"
 
     @Suppress("DEPRECATION")
     fun isWorldReadableSupported(context: Context): Boolean {
@@ -45,8 +45,9 @@ object XposedHookStatus {
         val worldReadable = isWorldReadableSupported(context)
         val label = when {
             active && worldReadable -> "LSPosed: Fantasma Activo"
-            active -> "LSPosed: Activo (sin XSharedPrefs)"
-            else -> "LSPosed: Inactivo"
+            active -> "LSPosed: Hook Activo"
+            worldReadable -> "LSPosed: XSharedPrefs Listo"
+            else -> "Modo Xposed / LSPosed (sin su)"
         }
         return XposedDiagnosticState(
             isModuleActive = active,

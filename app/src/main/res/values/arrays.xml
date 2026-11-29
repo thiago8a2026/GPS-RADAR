@@ -4,6 +4,7 @@
     <string-array name="xposed_scope">
         <item>android</item>
         <item>com.google.android.gms</item>
+        <item>com.google.android.apps.maps</item>
         <item>com.aistudio.gpssetterpro.xkldpq</item>
         <item>com.ubercab.driver</item>
         <item>com.ubercab</item>

@@ -27,7 +27,6 @@ import com.example.navigation.CoverageRadiusOption
 import com.example.navigation.LatLngPoint
 import com.example.navigation.RouteTraversalMode
 import com.example.navigation.SimulationEngine
-import com.example.root.RootManager
 import com.example.xposed.XposedHookStatus
 import com.example.xposed.XposedSpoofSnapshot
 import com.example.xposed.XposedStateBridge
@@ -196,7 +195,8 @@ class LocationSpooferService : Service() {
         }
         currentAccuracyMeters = 3.8f
         useMicroJitter = jitterEnabled
-        ghostModeSession = XposedHookStatus.isModuleActive()
+        ghostModeSession = XposedHookStatus.isModuleActive() ||
+            XposedHookStatus.isWorldReadableSupported(this)
 
         promoteToForeground(currentTarget, isRoute = isRoute, isCoverageRadius = false)
         _serviceState.value = SpoofServiceState(
@@ -224,9 +224,7 @@ class LocationSpooferService : Service() {
                 jitterEnabled = useMicroJitter
             )
 
-            if (!ensureInjectionEnvironmentReady()) {
-                return@launch
-            }
+            prepareOptionalMockProvidersIfNeeded()
 
             if (isRoute) {
                 runRouteLoop()
@@ -244,7 +242,8 @@ class LocationSpooferService : Service() {
         activeCoverageCenter = center
         activeCoverageRadiusOption = radiusOption
         useMicroJitter = false
-        ghostModeSession = XposedHookStatus.isModuleActive()
+        ghostModeSession = XposedHookStatus.isModuleActive() ||
+            XposedHookStatus.isWorldReadableSupported(this)
 
         val initialWalk = CoverageRadiusEngine.createInitialState(center, radiusOption)
         currentTarget = initialWalk.currentPosition
@@ -278,50 +277,26 @@ class LocationSpooferService : Service() {
                 jitterEnabled = false
             )
 
-            if (!ensureInjectionEnvironmentReady()) {
-                return@launch
-            }
+            prepareOptionalMockProvidersIfNeeded()
 
             runCoverageRadiusLoop(initialWalk)
         }
     }
 
-    private suspend fun ensureInjectionEnvironmentReady(): Boolean {
-        if (ghostModeSession) return true
-
-        val aligned = GpsAlignmentHelper.prepareRootLocationEnvironment(packageName)
-        if (!aligned) {
-            Log.w(TAG, "AppOps mock_location no confirmó por root; intentando proveedores")
-        }
-
-        val registered = setupTestProviders()
-        if (!registered) {
-            XposedStateBridge.clearState(this@LocationSpooferService)
-            _serviceState.value = SpoofServiceState(
-                isRunning = false,
-                isRouteActive = false,
-                isCoverageRadiusActive = false,
-                isGhostModeActive = false,
-                activePoint = currentTarget,
-                coverageCenter = activeCoverageCenter,
-                coverageRadiusMeters = activeCoverageRadiusOption.meters,
-                lastError = "Activa el módulo en LSPosed (Modo Fantasma) o autoriza root/mock_location."
-            )
-            stopForegroundCleanly()
-            return false
-        }
-        return true
+    /**
+     * El motor principal es el puente Xposed / LSPosed (XSharedPreferences).
+     * Nunca bloquea ni solicita comandos `su`. Solo si el dispositivo no expone aún
+     * el puente Xposed, intenta silenciosamente los proveedores de prueba estándar.
+     */
+    private fun prepareOptionalMockProvidersIfNeeded() {
+        if (ghostModeSession) return
+        setupTestProviders()
     }
 
     private suspend fun runStaticLoop() {
         while (serviceScope.isActive && simulationJob?.isActive == true) {
-            val pointToInject = if (useMicroJitter && !ghostModeSession) {
-                SimulationEngine.applyJitter(currentTarget, intensityMeters = 0.8)
-            } else {
-                currentTarget
-            }
-            applyMockLocationCommand(
-                point = pointToInject,
+            publishLocationSnapshot(
+                point = currentTarget,
                 bearingDegrees = 0f,
                 speedMetersPerSec = 0f,
                 accuracyMeters = currentAccuracyMeters,
@@ -352,7 +327,7 @@ class LocationSpooferService : Service() {
             currentSpeedKmh = step.speedMetersPerSecond * 3.6f
             currentAccuracyMeters = step.accuracyMeters
 
-            applyMockLocationCommand(
+            publishLocationSnapshot(
                 point = walkState.currentPosition,
                 bearingDegrees = step.bearingDegrees,
                 speedMetersPerSec = step.speedMetersPerSecond,
@@ -416,18 +391,13 @@ class LocationSpooferService : Service() {
             currentBearingDegrees = step.bearingDegrees
 
             val effectiveSpeedMs = if (step.finishedOneWay) 0f else speedMs.toFloat()
-            val pointToInject = if (useMicroJitter && !step.finishedOneWay && !ghostModeSession) {
-                SimulationEngine.applyJitter(step.position, intensityMeters = 0.6)
-            } else {
-                step.position
-            }
 
-            applyMockLocationCommand(
-                point = pointToInject,
+            publishLocationSnapshot(
+                point = step.position,
                 bearingDegrees = step.bearingDegrees,
                 speedMetersPerSec = effectiveSpeedMs,
                 accuracyMeters = currentAccuracyMeters,
-                jitterEnabled = useMicroJitter
+                jitterEnabled = useMicroJitter && !step.finishedOneWay
             )
 
             _serviceState.value = _serviceState.value.copy(
@@ -464,7 +434,7 @@ class LocationSpooferService : Service() {
         )
         updateNotification(newPoint, isRoute = false, isCoverageRadius = false)
         serviceScope.launch {
-            applyMockLocationCommand(
+            publishLocationSnapshot(
                 point = newPoint,
                 bearingDegrees = 0f,
                 speedMetersPerSec = 0f,
@@ -482,7 +452,7 @@ class LocationSpooferService : Service() {
         activeCoverageCenter = null
 
         serviceScope.launch {
-            clearMockLocationCommand()
+            clearLocationSnapshot()
             _serviceState.value = SpoofServiceState(
                 isRunning = false,
                 isRouteActive = false,
@@ -501,7 +471,7 @@ class LocationSpooferService : Service() {
         }
     }
 
-    private suspend fun applyMockLocationCommand(
+    private fun publishLocationSnapshot(
         point: LatLngPoint,
         bearingDegrees: Float,
         speedMetersPerSec: Float,
@@ -516,16 +486,13 @@ class LocationSpooferService : Service() {
             jitterEnabled = jitterEnabled
         )
 
-        if (!ghostModeSession) {
-            pushLocationToProviders(point, bearingDegrees, speedMetersPerSec, accuracyMeters)
-            if (!providersRegistered) {
-                val latStr = String.format(Locale.US, "%.6f", point.latitude)
-                val lngStr = String.format(Locale.US, "%.6f", point.longitude)
-                RootManager.executeCommand(
-                    "cmd location providers set-test-provider-location gps --location $latStr,$lngStr 2>/dev/null || true",
-                    timeoutMs = 2_000L
-                )
+        if (!ghostModeSession && providersRegistered) {
+            val providerPoint = if (jitterEnabled && speedMetersPerSec <= 0.1f) {
+                SimulationEngine.applyJitter(point, intensityMeters = 0.8)
+            } else {
+                point
             }
+            pushLocationToProviders(providerPoint, bearingDegrees, speedMetersPerSec, accuracyMeters)
         }
     }
 
@@ -542,7 +509,7 @@ class LocationSpooferService : Service() {
                 isActive = true,
                 latitude = point.latitude,
                 longitude = point.longitude,
-                altitude = 960.0,
+                altitude = DEFAULT_ALTITUDE_METERS,
                 bearing = bearingDegrees,
                 speedMps = speedMetersPerSec,
                 accuracy = accuracyMeters,
@@ -551,13 +518,10 @@ class LocationSpooferService : Service() {
         )
     }
 
-    private suspend fun clearMockLocationCommand() {
+    private fun clearLocationSnapshot() {
         XposedStateBridge.clearState(this)
         if (providersRegistered) {
             restoreRealGpsProviders()
-        }
-        if (!ghostModeSession) {
-            GpsAlignmentHelper.restoreRootLocationEnvironment(packageName)
         }
         ghostModeSession = false
     }
@@ -608,8 +572,6 @@ class LocationSpooferService : Service() {
                 }
                 locationManager.setTestProviderEnabled(provider, true)
                 true
-            }.onFailure { error ->
-                Log.w(TAG, "No se pudo registrar proveedor $provider: ${error.message}")
             }.getOrDefault(false)
 
             if (added) {
@@ -636,7 +598,7 @@ class LocationSpooferService : Service() {
                 val mockLocation = Location(provider).apply {
                     latitude = point.latitude
                     longitude = point.longitude
-                    altitude = 960.0
+                    altitude = DEFAULT_ALTITUDE_METERS
                     accuracy = accuracyMeters.coerceAtLeast(1.5f)
                     bearing = bearingDegrees
                     speed = speedMetersPerSec
@@ -650,7 +612,7 @@ class LocationSpooferService : Service() {
                 }
                 locationManager.setTestProviderLocation(provider, mockLocation)
             }.onFailure { error ->
-                Log.w(TAG, "Error inyectando ubicación en $provider: ${error.message}")
+                Log.d(TAG, "Proveedor opcional $provider no disponible: ${error.message}")
             }
         }
     }
@@ -662,7 +624,6 @@ class LocationSpooferService : Service() {
             runCatching { locationManager.removeTestProvider(provider) }
         }
         providersRegistered = false
-        Log.d(TAG, "Proveedores de prueba removidos.")
     }
 
     private fun promoteToForeground(
@@ -716,7 +677,7 @@ class LocationSpooferService : Service() {
             point.latitude,
             point.longitude
         )
-        val engineTag = if (ghostModeSession) "Fantasma LSPosed" else "Root Mock"
+        val engineTag = if (ghostModeSession) "LSPosed Fantasma" else "Puente Xposed"
         val modeInfo = when {
             isCoverageRadius ->
                 "$engineTag • Radio ${activeCoverageRadiusOption.label}: $coordsText"
@@ -767,6 +728,7 @@ class LocationSpooferService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val STATIC_INTERVAL_MS = 1_000L
         private const val ROUTE_INTERVAL_MS = 600L
+        private const val DEFAULT_ALTITUDE_METERS = 960.0
 
         const val ACTION_START = "com.example.service.ACTION_START"
         const val ACTION_START_COVERAGE_RADIUS = "com.example.service.ACTION_START_COVERAGE_RADIUS"

@@ -18,11 +18,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import com.example.backend.BackendArchitecture
 import com.example.data.model.CheckpointReport
 import com.example.data.model.SavedLocation
 import com.example.navigation.LatLngPoint
-import com.example.root.RootManager
 import com.example.ui.components.JoystickPad
 import com.example.ui.components.MapComponent
 import com.example.ui.components.MapRadarView
@@ -528,10 +529,14 @@ fun SystemStatusTab(
     isRootAvailable: Boolean,
     isZygiskActive: Boolean
 ) {
+    val context = LocalContext.current
     val zygiskStatus = ZygiskHookEngine.getStatus()
     var hwid by remember { mutableStateOf("Verificando...") }
-    LaunchedEffect(isRootAvailable) {
-        hwid = RootManager.getHardwareId()
+    LaunchedEffect(Unit) {
+        hwid = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ANDROID_ID
+        ) ?: "XPOSED_MODE"
     }
 
     LazyColumn(

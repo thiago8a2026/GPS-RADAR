@@ -16,10 +16,12 @@ data class XposedSpoofSnapshot(
 )
 
 /**
- * Puente de estado sin dependencias directas de Xposed API para evitar NoClassDefFoundError
- * en dispositivos donde LSPosed no está instalado.
+ * Puente de estado sin dependencias directas de Xposed API ni comandos root (`su`)
+ * para evitar NoClassDefFoundError en el proceso de la app.
  *
- * Usa MODE_WORLD_READABLE (inyectado transparentemente por LSPosed) con respaldo a MODE_PRIVATE.
+ * Publica coordenadas (latitud, longitud, altitud, velocidad, rumbo, precisión y estado Play/Stop)
+ * usando MODE_WORLD_READABLE (inyectado automáticamente por LSPosed New XSharedPreferences
+ * con xposedminversion >= 93) y respaldo a MODE_PRIVATE.
  */
 object XposedStateBridge {
 
@@ -36,7 +38,7 @@ object XposedStateBridge {
     const val KEY_UPDATED_AT = "updated_at_ms"
 
     @Suppress("DEPRECATION")
-    private fun openWritablePrefs(context: Context): SharedPreferences {
+    private fun openPrefs(context: Context): SharedPreferences {
         return try {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
         } catch (_: SecurityException) {
@@ -45,12 +47,12 @@ object XposedStateBridge {
     }
 
     /**
-     * Escribe sincrónicamente (.commit()) desde Dispatchers.IO para propagación inmediata
-     * hacia los procesos enganchados por LSPosed.
+     * Escribe sincrónicamente (.commit()) desde Dispatchers.IO o hilo de control
+     * para propagación inmediata hacia los procesos enganchados por LSPosed.
      */
     fun writeState(context: Context, snapshot: XposedSpoofSnapshot): Boolean {
         return runCatching {
-            val prefs = openWritablePrefs(context)
+            val prefs = openPrefs(context)
             prefs.edit()
                 .putBoolean(KEY_IS_ACTIVE, snapshot.isActive)
                 .putLong(KEY_LAT_BITS, java.lang.Double.doubleToRawLongBits(snapshot.latitude))
@@ -65,11 +67,37 @@ object XposedStateBridge {
         }.getOrDefault(false)
     }
 
+    fun readLocalState(context: Context): XposedSpoofSnapshot? {
+        return runCatching {
+            val prefs = openPrefs(context)
+            val isActive = prefs.getBoolean(KEY_IS_ACTIVE, false)
+            val latBits = prefs.getLong(KEY_LAT_BITS, 0L)
+            val lngBits = prefs.getLong(KEY_LNG_BITS, 0L)
+            if (latBits == 0L && lngBits == 0L) return null
+            val altBits = prefs.getLong(
+                KEY_ALT_BITS,
+                java.lang.Double.doubleToRawLongBits(960.0)
+            )
+            XposedSpoofSnapshot(
+                isActive = isActive,
+                latitude = java.lang.Double.longBitsToDouble(latBits),
+                longitude = java.lang.Double.longBitsToDouble(lngBits),
+                altitude = java.lang.Double.longBitsToDouble(altBits),
+                bearing = prefs.getFloat(KEY_BEARING, 0f),
+                speedMps = prefs.getFloat(KEY_SPEED_MPS, 0f),
+                accuracy = prefs.getFloat(KEY_ACCURACY, 3.0f),
+                jitterEnabled = prefs.getBoolean(KEY_JITTER, true),
+                updatedAtMs = prefs.getLong(KEY_UPDATED_AT, 0L)
+            )
+        }.getOrNull()
+    }
+
     fun clearState(context: Context): Boolean {
         return runCatching {
-            val prefs = openWritablePrefs(context)
+            val prefs = openPrefs(context)
             prefs.edit()
                 .putBoolean(KEY_IS_ACTIVE, false)
+                .putFloat(KEY_SPEED_MPS, 0f)
                 .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
                 .commit()
         }.getOrDefault(false)

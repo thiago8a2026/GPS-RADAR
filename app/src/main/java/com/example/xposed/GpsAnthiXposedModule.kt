@@ -397,6 +397,15 @@ class GpsAnthiXposedModule : IXposedHookLoadPackage {
         }
     }
 
+    private fun implementsInterface(clazz: Class<*>, targetName: String): Boolean {
+        var current: Class<*>? = clazz
+        while (current != null) {
+            if (current.interfaces.any { it.name == targetName }) return true
+            current = current.superclass
+        }
+        return false
+    }
+
     private fun hookGmsTaskClass(taskClass: Class<*>) {
         val name = taskClass.name
         if (!hookedCallbackClasses.add("task:$name")) return
@@ -408,9 +417,10 @@ class GpsAnthiXposedModule : IXposedHookLoadPackage {
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val listener = param.args.firstOrNull { arg ->
-                            arg != null && arg.javaClass.interfaces.any {
-                                it.name == "com.google.android.gms.tasks.OnSuccessListener"
-                            }
+                            arg != null && implementsInterface(
+                                arg.javaClass,
+                                "com.google.android.gms.tasks.OnSuccessListener"
+                            )
                         } ?: return
                         hookGmsSuccessListenerClass(listener.javaClass)
                     }
