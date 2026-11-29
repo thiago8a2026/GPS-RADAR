@@ -30,6 +30,7 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
 
@@ -50,6 +51,8 @@ fun OsmMapView(
     routePoints: List<LatLngPoint>,
     pointA: LatLngPoint?,
     pointB: LatLngPoint?,
+    coverageCenter: LatLngPoint?,
+    coverageRadiusMeters: Int,
     zoomLevel: Double,
     recenterNonce: Int,
     isSimulating: Boolean,
@@ -65,6 +68,7 @@ fun OsmMapView(
 
     var lastHandledRecenterNonce by remember { mutableIntStateOf(recenterNonce) }
     var lastHandledZoom by remember { mutableIntStateOf((zoomLevel * 10).toInt()) }
+    var lastDrawnCircleKey by remember { mutableIntStateOf(0) }
 
     val mapView = remember {
         ensureOsmdroidConfigured(context.applicationContext)
@@ -86,6 +90,25 @@ fun OsmMapView(
             outlinePaint.strokeWidth = 10f
             outlinePaint.strokeCap = Paint.Cap.ROUND
             outlinePaint.strokeJoin = Paint.Join.ROUND
+        }
+    }
+
+    val coverageCircle = remember(mapView) {
+        Polygon(mapView).apply {
+            fillPaint.color = Color.argb(42, 0, 240, 255)
+            outlinePaint.color = Color.parseColor("#00F0FF")
+            outlinePaint.strokeWidth = 4.5f
+            outlinePaint.isAntiAlias = true
+            isVisible = false
+        }
+    }
+
+    val coverageCenterMarker = remember(mapView) {
+        Marker(mapView).apply {
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            title = "Centro de cobertura"
+            alpha = 0.78f
+            isEnabled = false
         }
     }
 
@@ -155,8 +178,14 @@ fun OsmMapView(
         if (!mapView.overlays.contains(eventsOverlay)) {
             mapView.overlays.add(0, eventsOverlay)
         }
+        if (!mapView.overlays.contains(coverageCircle)) {
+            mapView.overlays.add(coverageCircle)
+        }
         if (!mapView.overlays.contains(routePolyline)) {
             mapView.overlays.add(routePolyline)
+        }
+        if (!mapView.overlays.contains(coverageCenterMarker)) {
+            mapView.overlays.add(coverageCenterMarker)
         }
         if (!mapView.overlays.contains(markerA)) {
             mapView.overlays.add(markerA)
@@ -189,7 +218,42 @@ fun OsmMapView(
         factory = { mapView },
         modifier = modifier.testTag("osm_map_view"),
         update = { view ->
-            // 1. Polilínea de ruta vial
+            // 1. Círculo de Radio de Cobertura (osmdroid Polygon)
+            if (coverageCenter != null && coverageRadiusMeters > 0) {
+                val centerGeo = GeoPoint(coverageCenter.latitude, coverageCenter.longitude)
+                val circleKey = (coverageCenter.latitude * 1_000_000).toInt() xor
+                    (coverageCenter.longitude * 1_000_000).toInt() xor
+                    (coverageRadiusMeters * 31) xor
+                    (if (isSimulating) 1 else 0)
+
+                coverageCircle.isVisible = true
+                if (circleKey != lastDrawnCircleKey) {
+                    lastDrawnCircleKey = circleKey
+                    coverageCircle.points = Polygon.pointsAsCircle(centerGeo, coverageRadiusMeters.toDouble())
+                    coverageCircle.fillPaint.color = if (isSimulating) {
+                        Color.argb(46, 0, 230, 118)
+                    } else {
+                        Color.argb(40, 0, 240, 255)
+                    }
+                    coverageCircle.outlinePaint.color = if (isSimulating) {
+                        Color.parseColor("#00E676")
+                    } else {
+                        Color.parseColor("#00F0FF")
+                    }
+                }
+                coverageCenterMarker.isEnabled = true
+                coverageCenterMarker.position = centerGeo
+                coverageCenterMarker.snippet = "Centro • Radio ${coverageRadiusMeters} m"
+            } else {
+                if (coverageCircle.isVisible) {
+                    coverageCircle.isVisible = false
+                    coverageCircle.points = emptyList()
+                    lastDrawnCircleKey = 0
+                }
+                coverageCenterMarker.isEnabled = false
+            }
+
+            // 2. Polilínea de ruta vial
             if (routePoints.size >= 2) {
                 routePolyline.isVisible = true
                 routePolyline.setPoints(routePoints.map { GeoPoint(it.latitude, it.longitude) })
@@ -198,7 +262,7 @@ fun OsmMapView(
                 routePolyline.setPoints(emptyList())
             }
 
-            // 2. Marcadores A / B
+            // 3. Marcadores A / B
             if (pointA != null) {
                 markerA.isEnabled = true
                 markerA.position = GeoPoint(pointA.latitude, pointA.longitude)
@@ -213,7 +277,7 @@ fun OsmMapView(
                 markerB.isEnabled = false
             }
 
-            // 3. Pin principal activo
+            // 4. Pin principal activo
             val geoPoint = GeoPoint(targetPoint.latitude, targetPoint.longitude)
             if (marker.position.latitude != geoPoint.latitude ||
                 marker.position.longitude != geoPoint.longitude

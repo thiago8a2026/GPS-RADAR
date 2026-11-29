@@ -549,20 +549,21 @@ class GpsAnthiXposedModule : IXposedHookLoadPackage {
             snapshot.latitude to snapshot.longitude
         }
 
+        val safeAccuracy = snapshot.accuracy.coerceIn(1.5f, 25.0f)
         loc.provider = provider
         loc.latitude = lat
         loc.longitude = lng
         loc.altitude = snapshot.altitude
         loc.bearing = snapshot.bearing
         loc.speed = snapshot.speedMps
-        loc.accuracy = snapshot.accuracy
+        loc.accuracy = safeAccuracy
         loc.time = System.currentTimeMillis()
         loc.elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            loc.verticalAccuracyMeters = 2.5f
-            loc.speedAccuracyMetersPerSecond = 0.4f
-            loc.bearingAccuracyDegrees = 4.0f
+            loc.verticalAccuracyMeters = (safeAccuracy * 0.85f).coerceAtLeast(2.0f)
+            loc.speedAccuracyMetersPerSecond = if (snapshot.speedMps > 0.1f) 0.45f else 0.25f
+            loc.bearingAccuracyDegrees = if (snapshot.speedMps > 0.1f) 5.0f else 12.0f
         }
 
         // Limpia extras sospechosos y flags de mock dentro del objeto Location

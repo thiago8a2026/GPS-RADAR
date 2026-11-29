@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.navigation.CoverageRadiusOption
 import com.example.navigation.LatLngPoint
 import com.example.navigation.OsrmRoutingService
 import com.example.navigation.RouteTraversalMode
@@ -23,6 +24,7 @@ import java.util.Locale
 
 enum class ControlTabMode {
     FIXED_POINT,
+    COVERAGE_RADIUS,
     ROAD_ROUTE
 }
 
@@ -32,6 +34,11 @@ data class GpsAnthiUiState(
     val latInput: String = "7.0622",
     val lngInput: String = "-73.0864",
     val coordinateError: String? = null,
+    val coverageCenter: LatLngPoint = LatLngPoint(7.0622, -73.0864),
+    val selectedCoverageRadius: CoverageRadiusOption = CoverageRadiusOption.RADIUS_500M,
+    val distanceFromCenterMeters: Double = 0.0,
+    val currentAccuracyMeters: Float = 4.2f,
+    val isGhostModeActive: Boolean = false,
     val pointA: LatLngPoint? = LatLngPoint(7.0622, -73.0864),
     val pointB: LatLngPoint? = null,
     val routePoints: List<LatLngPoint> = emptyList(),
@@ -52,20 +59,45 @@ data class GpsAnthiUiState(
     val gpsAlignment: SystemGpsAlignmentStatus? = null,
     val feedbackMessage: String? = null
 ) {
+    val activeEngineLabel: String
+        get() = when {
+            !isSimulating -> "Servicio: Inactivo"
+            isGhostModeActive -> "Servicio: Activo (Fantasma LSPosed)"
+            else -> "Servicio: Activo (Root Mock)"
+        }
+
     val spoofStatusText: String
         get() = if (isSimulating) {
-            val prefix = if (routePoints.size >= 2 && controlMode == ControlTabMode.ROAD_ROUTE) {
-                "Ruta (${speedKmh.toInt()} km/h)"
-            } else {
-                "Simulando"
+            when (controlMode) {
+                ControlTabMode.COVERAGE_RADIUS ->
+                    "Radio ${selectedCoverageRadius.label} (${distanceFromCenterMeters.toInt()}/${selectedCoverageRadius.meters} m • ±${
+                        String.format(Locale.US, "%.1f", currentAccuracyMeters)
+                    } m) • %.6f, %.6f".format(
+                        Locale.US,
+                        targetPoint.latitude,
+                        targetPoint.longitude
+                    )
+
+                ControlTabMode.ROAD_ROUTE ->
+                    "Ruta (${speedKmh.toInt()} km/h) • %.6f, %.6f".format(
+                        Locale.US,
+                        targetPoint.latitude,
+                        targetPoint.longitude
+                    )
+
+                ControlTabMode.FIXED_POINT ->
+                    "Simulando • %.6f, %.6f".format(
+                        Locale.US,
+                        targetPoint.latitude,
+                        targetPoint.longitude
+                    )
             }
-            "Estado: $prefix • %.6f, %.6f".format(
-                Locale.US,
-                targetPoint.latitude,
-                targetPoint.longitude
-            )
         } else {
-            "Estado: Inactivo"
+            if (controlMode == ControlTabMode.COVERAGE_RADIUS) {
+                "Inactivo • Radio listo: ${selectedCoverageRadius.label}"
+            } else {
+                "Estado: Inactivo"
+            }
         }
 
     val rootStatusLabel: String
@@ -92,20 +124,26 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             LocationSpooferService.serviceState.collect { serviceState ->
                 _uiState.update { current ->
-                    val syncedTarget = if (serviceState.isRunning && serviceState.isRouteActive) {
+                    val isMovingSession = serviceState.isRunning &&
+                        (serviceState.isRouteActive || serviceState.isCoverageRadiusActive)
+                    val syncedTarget = if (isMovingSession) {
                         serviceState.activePoint
                     } else {
                         current.targetPoint
                     }
                     current.copy(
                         isSimulating = serviceState.isRunning,
+                        isGhostModeActive = serviceState.isGhostModeActive,
                         targetPoint = syncedTarget,
-                        latInput = if (serviceState.isRunning && serviceState.isRouteActive) {
+                        coverageCenter = serviceState.coverageCenter ?: current.coverageCenter,
+                        distanceFromCenterMeters = serviceState.distanceFromCenterMeters,
+                        currentAccuracyMeters = serviceState.currentAccuracyMeters,
+                        latInput = if (isMovingSession && current.controlMode != ControlTabMode.COVERAGE_RADIUS) {
                             "%.6f".format(Locale.US, syncedTarget.latitude)
                         } else {
                             current.latInput
                         },
-                        lngInput = if (serviceState.isRunning && serviceState.isRouteActive) {
+                        lngInput = if (isMovingSession && current.controlMode != ControlTabMode.COVERAGE_RADIUS) {
                             "%.6f".format(Locale.US, syncedTarget.longitude)
                         } else {
                             current.lngInput
@@ -137,7 +175,48 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onControlModeChanged(mode: ControlTabMode) {
-        _uiState.update { it.copy(controlMode = mode, feedbackMessage = null) }
+        _uiState.update { current ->
+            val updatedCenter = if (!current.isSimulating && mode == ControlTabMode.COVERAGE_RADIUS) {
+                current.targetPoint
+            } else {
+                current.coverageCenter
+            }
+            val suggestedZoom = if (mode == ControlTabMode.COVERAGE_RADIUS && current.zoomLevel > 15.5) {
+                recommendedZoomForRadius(current.selectedCoverageRadius)
+            } else {
+                current.zoomLevel
+            }
+            current.copy(
+                controlMode = mode,
+                coverageCenter = updatedCenter,
+                zoomLevel = suggestedZoom,
+                feedbackMessage = null
+            )
+        }
+    }
+
+    fun onCoverageRadiusSelected(option: CoverageRadiusOption) {
+        val wasRunningRadius = _uiState.value.isSimulating &&
+            _uiState.value.controlMode == ControlTabMode.COVERAGE_RADIUS
+
+        _uiState.update {
+            it.copy(
+                selectedCoverageRadius = option,
+                zoomLevel = recommendedZoomForRadius(option),
+                recenterNonce = it.recenterNonce + 1,
+                feedbackMessage = null
+            )
+        }
+
+        if (wasRunningRadius) {
+            LocationSpooferService.updateCoverageRadius(getApplication(), option)
+        }
+    }
+
+    private fun recommendedZoomForRadius(option: CoverageRadiusOption): Double = when (option) {
+        CoverageRadiusOption.RADIUS_500M -> 15.2
+        CoverageRadiusOption.RADIUS_800M -> 14.5
+        CoverageRadiusOption.RADIUS_1200M -> 13.9
     }
 
     fun onLatInputChanged(value: String) {
@@ -166,9 +245,17 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
         val newPoint = LatLngPoint(clampedLat, clampedLng)
         val state = _uiState.value
 
+        if (state.isSimulating && state.controlMode == ControlTabMode.COVERAGE_RADIUS) {
+            _uiState.update {
+                it.copy(feedbackMessage = "Detén el modo Radio para reubicar el punto central.")
+            }
+            return
+        }
+
         _uiState.update {
             it.copy(
                 targetPoint = newPoint,
+                coverageCenter = if (it.controlMode == ControlTabMode.COVERAGE_RADIUS) newPoint else it.coverageCenter,
                 latInput = "%.6f".format(Locale.US, clampedLat),
                 lngInput = "%.6f".format(Locale.US, clampedLng),
                 coordinateError = null,
@@ -208,7 +295,16 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
         _uiState.update {
             it.copy(
-                targetPoint = updatedPoint,
+                targetPoint = if (wasSimulating && it.controlMode == ControlTabMode.COVERAGE_RADIUS) {
+                    it.targetPoint
+                } else {
+                    updatedPoint
+                },
+                coverageCenter = if (it.controlMode == ControlTabMode.COVERAGE_RADIUS) {
+                    updatedPoint
+                } else {
+                    it.coverageCenter
+                },
                 latInput = "%.6f".format(Locale.US, parsedLat),
                 lngInput = "%.6f".format(Locale.US, parsedLng),
                 coordinateError = null,
@@ -221,6 +317,12 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
             val context = getApplication<Application>()
             context.startService(
                 LocationSpooferService.createUpdateIntent(context, parsedLat, parsedLng)
+            )
+        } else if (wasSimulating && state.controlMode == ControlTabMode.COVERAGE_RADIUS) {
+            LocationSpooferService.startCoverageRadius(
+                context = getApplication(),
+                center = updatedPoint,
+                radiusOption = state.selectedCoverageRadius
             )
         }
         return true
@@ -319,7 +421,10 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
     fun onPlayClicked() {
         val state = _uiState.value
-        if (state.controlMode == ControlTabMode.FIXED_POINT && !onApplyCoordinatesClicked()) {
+        if ((state.controlMode == ControlTabMode.FIXED_POINT ||
+                state.controlMode == ControlTabMode.COVERAGE_RADIUS) &&
+            !onApplyCoordinatesClicked()
+        ) {
             return
         }
         if (state.controlMode == ControlTabMode.ROAD_ROUTE && state.routePoints.size < 2) {
@@ -345,19 +450,31 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
             val latest = _uiState.value
             val context = getApplication<Application>()
-            if (latest.controlMode == ControlTabMode.ROAD_ROUTE && latest.routePoints.size >= 2) {
-                LocationSpooferService.startRoute(
-                    context = context,
-                    routePoints = latest.routePoints,
-                    speedKmh = latest.speedKmh,
-                    traversalMode = latest.traversalMode
-                )
-            } else {
-                LocationSpooferService.start(
-                    context = context,
-                    latitude = latest.targetPoint.latitude,
-                    longitude = latest.targetPoint.longitude
-                )
+            when (latest.controlMode) {
+                ControlTabMode.COVERAGE_RADIUS -> {
+                    LocationSpooferService.startCoverageRadius(
+                        context = context,
+                        center = latest.coverageCenter,
+                        radiusOption = latest.selectedCoverageRadius
+                    )
+                }
+
+                ControlTabMode.ROAD_ROUTE -> {
+                    LocationSpooferService.startRoute(
+                        context = context,
+                        routePoints = latest.routePoints,
+                        speedKmh = latest.speedKmh,
+                        traversalMode = latest.traversalMode
+                    )
+                }
+
+                ControlTabMode.FIXED_POINT -> {
+                    LocationSpooferService.start(
+                        context = context,
+                        latitude = latest.targetPoint.latitude,
+                        longitude = latest.targetPoint.longitude
+                    )
+                }
             }
             _uiState.update {
                 it.copy(

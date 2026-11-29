@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     onVerifyRootClicked = viewModel::onVerifyRootClicked,
                     onControlModeChanged = viewModel::onControlModeChanged,
+                    onCoverageRadiusSelected = viewModel::onCoverageRadiusSelected,
                     onLatInputChanged = viewModel::onLatInputChanged,
                     onLngInputChanged = viewModel::onLngInputChanged,
                     onApplyCoordinatesClicked = viewModel::onApplyCoordinatesClicked,

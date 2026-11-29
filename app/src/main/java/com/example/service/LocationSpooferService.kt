@@ -22,6 +22,8 @@ import androidx.core.content.ContextCompat
 import com.example.GpsAnthiApp
 import com.example.MainActivity
 import com.example.R
+import com.example.navigation.CoverageRadiusEngine
+import com.example.navigation.CoverageRadiusOption
 import com.example.navigation.LatLngPoint
 import com.example.navigation.RouteTraversalMode
 import com.example.navigation.SimulationEngine
@@ -45,8 +47,13 @@ import java.util.Locale
 data class SpoofServiceState(
     val isRunning: Boolean = false,
     val isRouteActive: Boolean = false,
+    val isCoverageRadiusActive: Boolean = false,
     val isGhostModeActive: Boolean = false,
     val activePoint: LatLngPoint = LatLngPoint(7.0622, -73.0864),
+    val coverageCenter: LatLngPoint? = null,
+    val coverageRadiusMeters: Int = 500,
+    val distanceFromCenterMeters: Double = 0.0,
+    val currentAccuracyMeters: Float = 4.2f,
     val currentBearingDegrees: Float = 0f,
     val currentSpeedKmh: Float = 0f,
     val lastError: String? = null
@@ -71,6 +78,9 @@ class LocationSpooferService : Service() {
     private var currentSpeedKmh = 0f
 
     @Volatile
+    private var currentAccuracyMeters = 4.2f
+
+    @Volatile
     private var useMicroJitter = true
 
     @Volatile
@@ -78,6 +88,12 @@ class LocationSpooferService : Service() {
 
     @Volatile
     private var traversalMode: RouteTraversalMode = RouteTraversalMode.ROUND_TRIP
+
+    @Volatile
+    private var activeCoverageCenter: LatLngPoint? = null
+
+    @Volatile
+    private var activeCoverageRadiusOption: CoverageRadiusOption = CoverageRadiusOption.RADIUS_500M
 
     inner class LocalBinder : Binder() {
         fun getService(): LocationSpooferService = this@LocationSpooferService
@@ -106,6 +122,36 @@ class LocationSpooferService : Service() {
                     speedKmh = speed,
                     mode = mode,
                     jitterEnabled = jitter
+                )
+            }
+
+            ACTION_START_COVERAGE_RADIUS -> {
+                val lat = intent.getDoubleExtra(EXTRA_LATITUDE, Double.NaN)
+                val lng = intent.getDoubleExtra(EXTRA_LONGITUDE, Double.NaN)
+                if (lat.isNaN() || lng.isNaN()) {
+                    stopForegroundCleanly()
+                    return START_NOT_STICKY
+                }
+                val radiusMeters = intent.getIntExtra(
+                    EXTRA_COVERAGE_RADIUS_METERS,
+                    CoverageRadiusOption.RADIUS_500M.meters
+                )
+                startCoverageRadiusSpoofing(
+                    center = LatLngPoint(lat, lng),
+                    radiusOption = CoverageRadiusOption.fromMeters(radiusMeters)
+                )
+            }
+
+            ACTION_UPDATE_COVERAGE_RADIUS -> {
+                val radiusMeters = intent.getIntExtra(
+                    EXTRA_COVERAGE_RADIUS_METERS,
+                    activeCoverageRadiusOption.meters
+                )
+                val updatedOption = CoverageRadiusOption.fromMeters(radiusMeters)
+                activeCoverageRadiusOption = updatedOption
+                _serviceState.value = _serviceState.value.copy(
+                    coverageRadiusMeters = updatedOption.meters,
+                    currentSpeedKmh = updatedOption.speedMetersPerSecond * 3.6f
                 )
             }
 
@@ -138,6 +184,7 @@ class LocationSpooferService : Service() {
         jitterEnabled: Boolean
     ) {
         val isRoute = routePoints.size >= 2
+        activeCoverageCenter = null
         currentTarget = if (isRoute) routePoints.first() else target
         activeRoutePoints = if (isRoute) routePoints else emptyList()
         traversalMode = mode
@@ -147,15 +194,21 @@ class LocationSpooferService : Service() {
         } else {
             0f
         }
+        currentAccuracyMeters = 3.8f
         useMicroJitter = jitterEnabled
         ghostModeSession = XposedHookStatus.isModuleActive()
 
-        promoteToForeground(currentTarget, isRoute)
+        promoteToForeground(currentTarget, isRoute = isRoute, isCoverageRadius = false)
         _serviceState.value = SpoofServiceState(
             isRunning = true,
             isRouteActive = isRoute,
+            isCoverageRadiusActive = false,
             isGhostModeActive = ghostModeSession,
             activePoint = currentTarget,
+            coverageCenter = null,
+            coverageRadiusMeters = activeCoverageRadiusOption.meters,
+            distanceFromCenterMeters = 0.0,
+            currentAccuracyMeters = currentAccuracyMeters,
             currentBearingDegrees = currentBearingDegrees,
             currentSpeedKmh = currentSpeedKmh,
             lastError = null
@@ -163,33 +216,16 @@ class LocationSpooferService : Service() {
 
         simulationJob?.cancel()
         simulationJob = serviceScope.launch {
-            // Sincroniza inmediatamente el estado inicial hacia procesos hooked por LSPosed
             syncXposedBridge(
                 point = currentTarget,
                 bearingDegrees = currentBearingDegrees,
-                speedMetersPerSec = (currentSpeedKmh / 3.6f)
+                speedMetersPerSec = (currentSpeedKmh / 3.6f),
+                accuracyMeters = currentAccuracyMeters,
+                jitterEnabled = useMicroJitter
             )
 
-            // Si LSPosed está activo en Modo Fantasma, evitamos registrar Mock Locations del sistema
-            if (!ghostModeSession) {
-                val aligned = GpsAlignmentHelper.prepareRootLocationEnvironment(packageName)
-                if (!aligned) {
-                    Log.w(TAG, "AppOps mock_location no confirmó por root; intentando proveedores")
-                }
-
-                val registered = setupTestProviders()
-                if (!registered) {
-                    XposedStateBridge.clearState(this@LocationSpooferService)
-                    _serviceState.value = SpoofServiceState(
-                        isRunning = false,
-                        isRouteActive = false,
-                        isGhostModeActive = false,
-                        activePoint = currentTarget,
-                        lastError = "Activa el módulo en LSPosed (Modo Fantasma) o autoriza root/mock_location."
-                    )
-                    stopForegroundCleanly()
-                    return@launch
-                }
+            if (!ensureInjectionEnvironmentReady()) {
+                return@launch
             }
 
             if (isRoute) {
@@ -198,6 +234,83 @@ class LocationSpooferService : Service() {
                 runStaticLoop()
             }
         }
+    }
+
+    private fun startCoverageRadiusSpoofing(
+        center: LatLngPoint,
+        radiusOption: CoverageRadiusOption
+    ) {
+        activeRoutePoints = emptyList()
+        activeCoverageCenter = center
+        activeCoverageRadiusOption = radiusOption
+        useMicroJitter = false
+        ghostModeSession = XposedHookStatus.isModuleActive()
+
+        val initialWalk = CoverageRadiusEngine.createInitialState(center, radiusOption)
+        currentTarget = initialWalk.currentPosition
+        currentBearingDegrees = initialWalk.headingDegrees.toFloat()
+        currentSpeedKmh = radiusOption.speedMetersPerSecond * 3.6f
+        currentAccuracyMeters = initialWalk.accuracyMeters
+
+        promoteToForeground(currentTarget, isRoute = false, isCoverageRadius = true)
+        _serviceState.value = SpoofServiceState(
+            isRunning = true,
+            isRouteActive = false,
+            isCoverageRadiusActive = true,
+            isGhostModeActive = ghostModeSession,
+            activePoint = currentTarget,
+            coverageCenter = center,
+            coverageRadiusMeters = radiusOption.meters,
+            distanceFromCenterMeters = 0.0,
+            currentAccuracyMeters = currentAccuracyMeters,
+            currentBearingDegrees = currentBearingDegrees,
+            currentSpeedKmh = currentSpeedKmh,
+            lastError = null
+        )
+
+        simulationJob?.cancel()
+        simulationJob = serviceScope.launch {
+            syncXposedBridge(
+                point = initialWalk.currentPosition,
+                bearingDegrees = currentBearingDegrees,
+                speedMetersPerSec = radiusOption.speedMetersPerSecond,
+                accuracyMeters = initialWalk.accuracyMeters,
+                jitterEnabled = false
+            )
+
+            if (!ensureInjectionEnvironmentReady()) {
+                return@launch
+            }
+
+            runCoverageRadiusLoop(initialWalk)
+        }
+    }
+
+    private suspend fun ensureInjectionEnvironmentReady(): Boolean {
+        if (ghostModeSession) return true
+
+        val aligned = GpsAlignmentHelper.prepareRootLocationEnvironment(packageName)
+        if (!aligned) {
+            Log.w(TAG, "AppOps mock_location no confirmó por root; intentando proveedores")
+        }
+
+        val registered = setupTestProviders()
+        if (!registered) {
+            XposedStateBridge.clearState(this@LocationSpooferService)
+            _serviceState.value = SpoofServiceState(
+                isRunning = false,
+                isRouteActive = false,
+                isCoverageRadiusActive = false,
+                isGhostModeActive = false,
+                activePoint = currentTarget,
+                coverageCenter = activeCoverageCenter,
+                coverageRadiusMeters = activeCoverageRadiusOption.meters,
+                lastError = "Activa el módulo en LSPosed (Modo Fantasma) o autoriza root/mock_location."
+            )
+            stopForegroundCleanly()
+            return false
+        }
+        return true
     }
 
     private suspend fun runStaticLoop() {
@@ -210,9 +323,67 @@ class LocationSpooferService : Service() {
             applyMockLocationCommand(
                 point = pointToInject,
                 bearingDegrees = 0f,
-                speedMetersPerSec = 0f
+                speedMetersPerSec = 0f,
+                accuracyMeters = currentAccuracyMeters,
+                jitterEnabled = useMicroJitter
             )
             delay(STATIC_INTERVAL_MS)
+        }
+    }
+
+    private suspend fun runCoverageRadiusLoop(initialState: com.example.navigation.CoverageWalkState) {
+        var walkState = initialState
+        var tickCount = 0
+
+        while (serviceScope.isActive && simulationJob?.isActive == true) {
+            val activeOption = activeCoverageRadiusOption
+            if (walkState.radiusOption != activeOption) {
+                walkState = walkState.copy(radiusOption = activeOption)
+            }
+
+            val tickMs = activeOption.tickIntervalMs
+            val step = CoverageRadiusEngine.advanceInsideRadius(
+                state = walkState,
+                deltaTimeSeconds = tickMs / 1000.0
+            )
+            walkState = step.nextState
+            currentTarget = walkState.currentPosition
+            currentBearingDegrees = step.bearingDegrees
+            currentSpeedKmh = step.speedMetersPerSecond * 3.6f
+            currentAccuracyMeters = step.accuracyMeters
+
+            applyMockLocationCommand(
+                point = walkState.currentPosition,
+                bearingDegrees = step.bearingDegrees,
+                speedMetersPerSec = step.speedMetersPerSecond,
+                accuracyMeters = step.accuracyMeters,
+                jitterEnabled = false
+            )
+
+            _serviceState.value = _serviceState.value.copy(
+                isRunning = true,
+                isRouteActive = false,
+                isCoverageRadiusActive = true,
+                isGhostModeActive = ghostModeSession,
+                activePoint = walkState.currentPosition,
+                coverageCenter = walkState.center,
+                coverageRadiusMeters = activeOption.meters,
+                distanceFromCenterMeters = step.distanceFromCenterMeters,
+                currentAccuracyMeters = step.accuracyMeters,
+                currentBearingDegrees = step.bearingDegrees,
+                currentSpeedKmh = currentSpeedKmh
+            )
+
+            tickCount++
+            if (tickCount % 2 == 0) {
+                updateNotification(
+                    point = walkState.currentPosition,
+                    isRoute = false,
+                    isCoverageRadius = true
+                )
+            }
+
+            delay(tickMs)
         }
     }
 
@@ -254,12 +425,15 @@ class LocationSpooferService : Service() {
             applyMockLocationCommand(
                 point = pointToInject,
                 bearingDegrees = step.bearingDegrees,
-                speedMetersPerSec = effectiveSpeedMs
+                speedMetersPerSec = effectiveSpeedMs,
+                accuracyMeters = currentAccuracyMeters,
+                jitterEnabled = useMicroJitter
             )
 
             _serviceState.value = _serviceState.value.copy(
                 isRunning = true,
                 isRouteActive = true,
+                isCoverageRadiusActive = false,
                 isGhostModeActive = ghostModeSession,
                 activePoint = step.position,
                 currentBearingDegrees = step.bearingDegrees,
@@ -268,7 +442,7 @@ class LocationSpooferService : Service() {
 
             tickCount++
             if (tickCount % 3 == 0) {
-                updateNotification(step.position, isRoute = true)
+                updateNotification(step.position, isRoute = true, isCoverageRadius = false)
             }
 
             delay(ROUTE_INTERVAL_MS)
@@ -277,16 +451,26 @@ class LocationSpooferService : Service() {
 
     fun updateCoordinates(newPoint: LatLngPoint) {
         activeRoutePoints = emptyList()
+        activeCoverageCenter = null
         currentTarget = newPoint
         currentSpeedKmh = 0f
         _serviceState.value = _serviceState.value.copy(
             isRouteActive = false,
+            isCoverageRadiusActive = false,
+            coverageCenter = null,
+            distanceFromCenterMeters = 0.0,
             activePoint = newPoint,
             currentSpeedKmh = 0f
         )
-        updateNotification(newPoint, isRoute = false)
+        updateNotification(newPoint, isRoute = false, isCoverageRadius = false)
         serviceScope.launch {
-            applyMockLocationCommand(newPoint, 0f, 0f)
+            applyMockLocationCommand(
+                point = newPoint,
+                bearingDegrees = 0f,
+                speedMetersPerSec = 0f,
+                accuracyMeters = currentAccuracyMeters,
+                jitterEnabled = useMicroJitter
+            )
         }
     }
 
@@ -295,14 +479,20 @@ class LocationSpooferService : Service() {
         simulationJob = null
         activeRoutePoints = emptyList()
         pendingRouteSnapshot = emptyList()
+        activeCoverageCenter = null
 
         serviceScope.launch {
             clearMockLocationCommand()
             _serviceState.value = SpoofServiceState(
                 isRunning = false,
                 isRouteActive = false,
+                isCoverageRadiusActive = false,
                 isGhostModeActive = false,
                 activePoint = currentTarget,
+                coverageCenter = null,
+                coverageRadiusMeters = activeCoverageRadiusOption.meters,
+                distanceFromCenterMeters = 0.0,
+                currentAccuracyMeters = currentAccuracyMeters,
                 currentBearingDegrees = 0f,
                 currentSpeedKmh = 0f,
                 lastError = null
@@ -314,12 +504,20 @@ class LocationSpooferService : Service() {
     private suspend fun applyMockLocationCommand(
         point: LatLngPoint,
         bearingDegrees: Float,
-        speedMetersPerSec: Float
+        speedMetersPerSec: Float,
+        accuracyMeters: Float = currentAccuracyMeters,
+        jitterEnabled: Boolean = useMicroJitter
     ) {
-        syncXposedBridge(point, bearingDegrees, speedMetersPerSec)
+        syncXposedBridge(
+            point = point,
+            bearingDegrees = bearingDegrees,
+            speedMetersPerSec = speedMetersPerSec,
+            accuracyMeters = accuracyMeters,
+            jitterEnabled = jitterEnabled
+        )
 
         if (!ghostModeSession) {
-            pushLocationToProviders(point, bearingDegrees, speedMetersPerSec)
+            pushLocationToProviders(point, bearingDegrees, speedMetersPerSec, accuracyMeters)
             if (!providersRegistered) {
                 val latStr = String.format(Locale.US, "%.6f", point.latitude)
                 val lngStr = String.format(Locale.US, "%.6f", point.longitude)
@@ -334,7 +532,9 @@ class LocationSpooferService : Service() {
     private fun syncXposedBridge(
         point: LatLngPoint,
         bearingDegrees: Float,
-        speedMetersPerSec: Float
+        speedMetersPerSec: Float,
+        accuracyMeters: Float = currentAccuracyMeters,
+        jitterEnabled: Boolean = useMicroJitter
     ) {
         XposedStateBridge.writeState(
             context = this,
@@ -345,8 +545,8 @@ class LocationSpooferService : Service() {
                 altitude = 960.0,
                 bearing = bearingDegrees,
                 speedMps = speedMetersPerSec,
-                accuracy = 3.0f,
-                jitterEnabled = useMicroJitter
+                accuracy = accuracyMeters,
+                jitterEnabled = jitterEnabled
             )
         )
     }
@@ -424,7 +624,8 @@ class LocationSpooferService : Service() {
     private fun pushLocationToProviders(
         point: LatLngPoint,
         bearingDegrees: Float,
-        speedMetersPerSec: Float
+        speedMetersPerSec: Float,
+        accuracyMeters: Float
     ) {
         val locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         val nowMillis = System.currentTimeMillis()
@@ -436,14 +637,14 @@ class LocationSpooferService : Service() {
                     latitude = point.latitude
                     longitude = point.longitude
                     altitude = 960.0
-                    accuracy = 3.0f
+                    accuracy = accuracyMeters.coerceAtLeast(1.5f)
                     bearing = bearingDegrees
                     speed = speedMetersPerSec
                     time = nowMillis
                     elapsedRealtimeNanos = nowElapsedNanos
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        verticalAccuracyMeters = 3.0f
-                        speedAccuracyMetersPerSecond = 0.5f
+                        verticalAccuracyMeters = (accuracyMeters * 0.85f).coerceAtLeast(2.0f)
+                        speedAccuracyMetersPerSecond = 0.45f
                         bearingAccuracyDegrees = 5.0f
                     }
                 }
@@ -464,8 +665,12 @@ class LocationSpooferService : Service() {
         Log.d(TAG, "Proveedores de prueba removidos.")
     }
 
-    private fun promoteToForeground(point: LatLngPoint, isRoute: Boolean) {
-        val notification = buildNotification(point, isRoute)
+    private fun promoteToForeground(
+        point: LatLngPoint,
+        isRoute: Boolean,
+        isCoverageRadius: Boolean
+    ) {
+        val notification = buildNotification(point, isRoute, isCoverageRadius)
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         } else {
@@ -474,12 +679,20 @@ class LocationSpooferService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
     }
 
-    private fun updateNotification(point: LatLngPoint, isRoute: Boolean) {
+    private fun updateNotification(
+        point: LatLngPoint,
+        isRoute: Boolean,
+        isCoverageRadius: Boolean
+    ) {
         val manager = getSystemService(NotificationManager::class.java)
-        manager?.notify(NOTIFICATION_ID, buildNotification(point, isRoute))
+        manager?.notify(NOTIFICATION_ID, buildNotification(point, isRoute, isCoverageRadius))
     }
 
-    private fun buildNotification(point: LatLngPoint, isRoute: Boolean): Notification {
+    private fun buildNotification(
+        point: LatLngPoint,
+        isRoute: Boolean,
+        isCoverageRadius: Boolean
+    ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -504,10 +717,13 @@ class LocationSpooferService : Service() {
             point.longitude
         )
         val engineTag = if (ghostModeSession) "Fantasma LSPosed" else "Root Mock"
-        val modeInfo = if (isRoute) {
-            "$engineTag • Ruta (${currentSpeedKmh.toInt()} km/h): $coordsText"
-        } else {
-            "$engineTag • Fijo: $coordsText"
+        val modeInfo = when {
+            isCoverageRadius ->
+                "$engineTag • Radio ${activeCoverageRadiusOption.label}: $coordsText"
+            isRoute ->
+                "$engineTag • Ruta (${currentSpeedKmh.toInt()} km/h): $coordsText"
+            else ->
+                "$engineTag • Fijo: $coordsText"
         }
 
         return NotificationCompat.Builder(this, GpsAnthiApp.SPOOF_CHANNEL_ID)
@@ -539,6 +755,7 @@ class LocationSpooferService : Service() {
         _serviceState.value = _serviceState.value.copy(
             isRunning = false,
             isRouteActive = false,
+            isCoverageRadiusActive = false,
             isGhostModeActive = false
         )
         serviceScope.cancel()
@@ -552,6 +769,8 @@ class LocationSpooferService : Service() {
         private const val ROUTE_INTERVAL_MS = 600L
 
         const val ACTION_START = "com.example.service.ACTION_START"
+        const val ACTION_START_COVERAGE_RADIUS = "com.example.service.ACTION_START_COVERAGE_RADIUS"
+        const val ACTION_UPDATE_COVERAGE_RADIUS = "com.example.service.ACTION_UPDATE_COVERAGE_RADIUS"
         const val ACTION_UPDATE_COORDS = "com.example.service.ACTION_UPDATE_COORDS"
         const val ACTION_UPDATE_SPEED = "com.example.service.ACTION_UPDATE_SPEED"
         const val ACTION_STOP = "com.example.service.ACTION_STOP"
@@ -561,6 +780,7 @@ class LocationSpooferService : Service() {
         const val EXTRA_JITTER_ENABLED = "extra_jitter_enabled"
         const val EXTRA_SPEED_KMH = "extra_speed_kmh"
         const val EXTRA_TRAVERSAL_MODE = "extra_traversal_mode"
+        const val EXTRA_COVERAGE_RADIUS_METERS = "extra_coverage_radius_meters"
 
         @Volatile
         private var pendingRouteSnapshot: List<LatLngPoint> = emptyList()
@@ -582,6 +802,18 @@ class LocationSpooferService : Service() {
             putExtra(EXTRA_JITTER_ENABLED, jitterEnabled)
             putExtra(EXTRA_SPEED_KMH, speedKmh)
             putExtra(EXTRA_TRAVERSAL_MODE, traversalMode.name)
+        }
+
+        fun createStartCoverageRadiusIntent(
+            context: Context,
+            centerLatitude: Double,
+            centerLongitude: Double,
+            radiusMeters: Int
+        ): Intent = Intent(context, LocationSpooferService::class.java).apply {
+            action = ACTION_START_COVERAGE_RADIUS
+            putExtra(EXTRA_LATITUDE, centerLatitude)
+            putExtra(EXTRA_LONGITUDE, centerLongitude)
+            putExtra(EXTRA_COVERAGE_RADIUS_METERS, radiusMeters)
         }
 
         fun createUpdateIntent(
@@ -609,6 +841,32 @@ class LocationSpooferService : Service() {
             ContextCompat.startForegroundService(
                 context,
                 createStartIntent(context, latitude, longitude, jitterEnabled)
+            )
+        }
+
+        fun startCoverageRadius(
+            context: Context,
+            center: LatLngPoint,
+            radiusOption: CoverageRadiusOption
+        ) {
+            pendingRouteSnapshot = emptyList()
+            ContextCompat.startForegroundService(
+                context,
+                createStartCoverageRadiusIntent(
+                    context = context,
+                    centerLatitude = center.latitude,
+                    centerLongitude = center.longitude,
+                    radiusMeters = radiusOption.meters
+                )
+            )
+        }
+
+        fun updateCoverageRadius(context: Context, radiusOption: CoverageRadiusOption) {
+            context.startService(
+                Intent(context, LocationSpooferService::class.java).apply {
+                    action = ACTION_UPDATE_COVERAGE_RADIUS
+                    putExtra(EXTRA_COVERAGE_RADIUS_METERS, radiusOption.meters)
+                }
             )
         }
 

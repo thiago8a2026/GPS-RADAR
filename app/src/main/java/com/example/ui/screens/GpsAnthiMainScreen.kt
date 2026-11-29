@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Security
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.navigation.CoverageRadiusOption
 import com.example.navigation.LatLngPoint
 import com.example.navigation.RouteTraversalMode
 import com.example.root.RootStatus
@@ -90,6 +92,7 @@ fun GpsAnthiMainScreen(
     uiState: GpsAnthiUiState,
     onVerifyRootClicked: () -> Unit,
     onControlModeChanged: (ControlTabMode) -> Unit,
+    onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
     onLatInputChanged: (String) -> Unit,
     onLngInputChanged: (String) -> Unit,
     onApplyCoordinatesClicked: () -> Unit,
@@ -109,14 +112,17 @@ fun GpsAnthiMainScreen(
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
+    val showCoverageOverlay = uiState.controlMode == ControlTabMode.COVERAGE_RADIUS
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Mapa OpenStreetMap (osmdroid) a pantalla completa con polilínea vial
+        // 1. Mapa OpenStreetMap (osmdroid) a pantalla completa con círculo de radio y ruta vial
         OsmMapView(
             targetPoint = uiState.targetPoint,
-            routePoints = uiState.routePoints,
+            routePoints = if (uiState.controlMode == ControlTabMode.ROAD_ROUTE) uiState.routePoints else emptyList(),
             pointA = if (uiState.controlMode == ControlTabMode.ROAD_ROUTE) uiState.pointA else null,
             pointB = if (uiState.controlMode == ControlTabMode.ROAD_ROUTE) uiState.pointB else null,
+            coverageCenter = if (showCoverageOverlay) uiState.coverageCenter else null,
+            coverageRadiusMeters = if (showCoverageOverlay) uiState.selectedCoverageRadius.meters else 0,
             zoomLevel = uiState.zoomLevel,
             recenterNonce = uiState.recenterNonce,
             isSimulating = uiState.isSimulating,
@@ -164,6 +170,7 @@ fun GpsAnthiMainScreen(
             BottomControlCard(
                 uiState = uiState,
                 onControlModeChanged = onControlModeChanged,
+                onCoverageRadiusSelected = onCoverageRadiusSelected,
                 onLatInputChanged = onLatInputChanged,
                 onLngInputChanged = onLngInputChanged,
                 onApplyCoordinatesClicked = {
@@ -380,6 +387,7 @@ private fun MapQuickControls(
 private fun BottomControlCard(
     uiState: GpsAnthiUiState,
     onControlModeChanged: (ControlTabMode) -> Unit,
+    onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
     onLatInputChanged: (String) -> Unit,
     onLngInputChanged: (String) -> Unit,
     onApplyCoordinatesClicked: () -> Unit,
@@ -418,15 +426,15 @@ private fun BottomControlCard(
                 .fillMaxWidth()
                 .padding(14.dp)
         ) {
-            // Selector compacto: Punto Fijo vs Ruta Vial OSM
+            // Selector compacto: Punto Fijo vs Radio de Cobertura vs Ruta Vial OSM
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
                     selected = uiState.controlMode == ControlTabMode.FIXED_POINT,
                     onClick = { onControlModeChanged(ControlTabMode.FIXED_POINT) },
-                    label = { Text("Punto Fijo") },
+                    label = { Text("Fijo", fontSize = 12.sp, maxLines = 1) },
                     leadingIcon = {
                         Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
@@ -441,9 +449,26 @@ private fun BottomControlCard(
                 )
 
                 FilterChip(
+                    selected = uiState.controlMode == ControlTabMode.COVERAGE_RADIUS,
+                    onClick = { onControlModeChanged(ControlTabMode.COVERAGE_RADIUS) },
+                    label = { Text("Radio", fontSize = 12.sp, maxLines = 1) },
+                    leadingIcon = {
+                        Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CyberCyan.copy(alpha = 0.2f),
+                        selectedLabelColor = CyberCyan,
+                        selectedLeadingIconColor = CyberCyan
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tab_coverage_radius")
+                )
+
+                FilterChip(
                     selected = uiState.controlMode == ControlTabMode.ROAD_ROUTE,
                     onClick = { onControlModeChanged(ControlTabMode.ROAD_ROUTE) },
-                    label = { Text("Ruta Calles") },
+                    label = { Text("Ruta", fontSize = 12.sp, maxLines = 1) },
                     leadingIcon = {
                         Icon(Icons.Default.Route, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
@@ -460,7 +485,8 @@ private fun BottomControlCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (uiState.controlMode == ControlTabMode.FIXED_POINT) {
+            when (uiState.controlMode) {
+                ControlTabMode.FIXED_POINT -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -532,7 +558,142 @@ private fun BottomControlCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Centrar pin en coordenadas", fontWeight = FontWeight.SemiBold)
                 }
-            } else {
+                }
+
+                ControlTabMode.COVERAGE_RADIUS -> {
+                    Text(
+                        text = "Radio de cobertura alrededor del punto central",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CoverageRadiusOption.entries.forEach { option ->
+                            val isSelected = uiState.selectedCoverageRadius == option
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onCoverageRadiusSelected(option) },
+                                label = {
+                                    Text(
+                                        text = option.label,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyberCyan.copy(alpha = 0.22f),
+                                    selectedLabelColor = CyberCyan
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = CardSurface,
+                                    selectedBorderColor = CyberCyan
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_radius_${option.meters}")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = uiState.latInput,
+                            onValueChange = onLatInputChanged,
+                            label = { Text("Lat. centro") },
+                            singleLine = true,
+                            enabled = !uiState.isSimulating,
+                            isError = uiState.coordinateError != null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Next
+                            ),
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("et_coverage_lat")
+                        )
+
+                        OutlinedTextField(
+                            value = uiState.lngInput,
+                            onValueChange = onLngInputChanged,
+                            label = { Text("Lng. centro") },
+                            singleLine = true,
+                            enabled = !uiState.isSimulating,
+                            isError = uiState.coordinateError != null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { onApplyCoordinatesClicked() }
+                            ),
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("et_coverage_lng")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = uiState.coordinateError != null) {
+                        Text(
+                            text = uiState.coordinateError.orEmpty(),
+                            color = CriticalRed,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val speedKmh = uiState.selectedCoverageRadius.speedMetersPerSecond * 3.6f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Paso suave: ${
+                                String.format(Locale.US, "%.1f", speedKmh)
+                            } km/h • cada ${(uiState.selectedCoverageRadius.tickIntervalMs / 1000.0).toInt()} s",
+                            color = CyberCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!uiState.isSimulating) {
+                            OutlinedButton(
+                                onClick = onApplyCoordinatesClicked,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("btn_apply_coverage_center")
+                            ) {
+                                Text("Fijar centro", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                ControlTabMode.ROAD_ROUTE -> {
                 // Controles de Ruta Vial (Punto A -> Punto B por calles OSM)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -664,8 +825,20 @@ private fun BottomControlCard(
                     }
                 }
             }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            val playLabel = if (uiState.controlMode == ControlTabMode.COVERAGE_RADIUS) {
+                "Iniciar Radio"
+            } else {
+                "Play"
+            }
+            val stopLabel = if (uiState.controlMode == ControlTabMode.COVERAGE_RADIUS) {
+                "Detener Radio"
+            } else {
+                "Stop"
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,11 +861,11 @@ private fun BottomControlCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Iniciar simulación GPS",
+                        contentDescription = playLabel,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Play", fontWeight = FontWeight.Bold)
+                    Text(playLabel, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 FilledTonalButton(
@@ -712,11 +885,11 @@ private fun BottomControlCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Stop,
-                        contentDescription = "Detener simulación GPS",
+                        contentDescription = stopLabel,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Stop", fontWeight = FontWeight.Bold)
+                    Text(stopLabel, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
 
@@ -743,9 +916,20 @@ private fun BottomControlCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (uiState.isSimulating) ActiveGreen else TextSecondary,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("tv_spoof_state")
                         )
                     }
+
+                    Text(
+                        text = uiState.activeEngineLabel,
+                        fontSize = 11.sp,
+                        color = if (uiState.isSimulating) CyberCyan else TextSecondary,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .testTag("tv_service_status")
+                    )
 
                     AnimatedVisibility(visible = uiState.feedbackMessage != null) {
                         Text(
