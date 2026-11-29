@@ -12,6 +12,8 @@ import com.example.root.RootStatus
 import com.example.service.GpsAlignmentHelper
 import com.example.service.LocationSpooferService
 import com.example.service.SystemGpsAlignmentStatus
+import com.example.xposed.XposedDiagnosticState
+import com.example.xposed.XposedHookStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +44,11 @@ data class GpsAnthiUiState(
     val zoomLevel: Double = 16.0,
     val recenterNonce: Int = 0,
     val rootDiagnostics: RootDiagnostics = RootDiagnostics(),
+    val xposedStatus: XposedDiagnosticState = XposedDiagnosticState(
+        isModuleActive = false,
+        isWorldReadableSupported = false,
+        frameworkLabel = "LSPosed: Inactivo"
+    ),
     val gpsAlignment: SystemGpsAlignmentStatus? = null,
     val feedbackMessage: String? = null
 ) {
@@ -117,7 +124,8 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
     fun refreshGpsAlignment() {
         viewModelScope.launch {
             val status = GpsAlignmentHelper.inspectAlignment(getApplication())
-            _uiState.update { it.copy(gpsAlignment = status) }
+            val xposed = XposedHookStatus.inspect(getApplication())
+            _uiState.update { it.copy(gpsAlignment = status, xposedStatus = xposed) }
         }
     }
 
@@ -324,11 +332,12 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val diagnostics = RootManager.verifyRootAccess(forceRefresh = false)
             refreshGpsAlignment()
-            if (diagnostics.status != RootStatus.GRANTED) {
+            val lsposedReady = XposedHookStatus.isModuleActive()
+            if (diagnostics.status != RootStatus.GRANTED && !lsposedReady) {
                 _uiState.update {
                     it.copy(
                         isSimulating = false,
-                        feedbackMessage = "Se requiere acceso root (su / Magisk) activo para iniciar."
+                        feedbackMessage = "Se requiere LSPosed activo o acceso root (su / Magisk) para iniciar."
                     )
                 }
                 return@launch

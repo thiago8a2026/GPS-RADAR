@@ -120,6 +120,7 @@ dependencies {
   implementation(libs.osmdroid.android)
   implementation(libs.libsu.core)
   implementation(libs.libsu.service)
+  compileOnly(libs.xposed.api)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

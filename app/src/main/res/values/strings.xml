@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">GPS ANTHI</string>
+    <string name="xposed_description">Módulo LSPosed/Xposed nativo de GPS ANTHI para simulación GPS sin Mock Locations y modo fantasma anti-detección.</string>
 </resources>

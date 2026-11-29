@@ -125,10 +125,12 @@ fun GpsAnthiMainScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Barra superior flotante: GPS ANTHI + Estado Root + Alineación GPS + Botón SU
+        // 2. Barra superior flotante: GPS ANTHI + Estado Root + LSPosed Fantasma + Botón SU
         TopStatusCard(
             rootStatus = uiState.rootDiagnostics.status,
             rootStatusLabel = uiState.rootStatusLabel,
+            xposedLabel = uiState.xposedStatus.frameworkLabel,
+            isXposedActive = uiState.xposedStatus.isModuleActive,
             alignmentSummary = uiState.gpsAlignment?.summary,
             isAligned = uiState.gpsAlignment?.isFullyAligned == true,
             onVerifyRootClicked = onVerifyRootClicked,
@@ -192,6 +194,8 @@ fun GpsAnthiMainScreen(
 private fun TopStatusCard(
     rootStatus: RootStatus,
     rootStatusLabel: String,
+    xposedLabel: String,
+    isXposedActive: Boolean,
     alignmentSummary: String?,
     isAligned: Boolean,
     onVerifyRootClicked: () -> Unit,
@@ -202,6 +206,7 @@ private fun TopStatusCard(
         RootStatus.CHECKING -> WarningAmber
         RootStatus.DENIED, RootStatus.NOT_ROOTED, RootStatus.TIMEOUT -> CriticalRed
     }
+    val xposedColor = if (isXposedActive) ActiveGreen else TextSecondary
 
     Card(
         modifier = modifier.testTag("top_status_card"),
@@ -230,31 +235,57 @@ private fun TopStatusCard(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (rootStatus == RootStatus.CHECKING) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(10.dp),
-                                strokeWidth = 1.5.dp,
-                                color = WarningAmber
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (rootStatus == RootStatus.CHECKING) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(10.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = WarningAmber
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(statusColor)
+                                )
+                            }
+                            Text(
+                                text = rootStatusLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = statusColor,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("tv_root_status")
                             )
-                        } else {
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(statusColor)
+                                    .background(xposedColor)
+                            )
+                            Text(
+                                text = xposedLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = xposedColor,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("tv_xposed_status")
                             )
                         }
-                        Text(
-                            text = rootStatusLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = statusColor,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("tv_root_status")
-                        )
                     }
                 }
 

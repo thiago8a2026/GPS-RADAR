@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Scope preconfigurado para LSPosed / EdXposed -->
+    <string-array name="xposed_scope">
+        <item>android</item>
+        <item>com.google.android.gms</item>
+        <item>com.aistudio.gpssetterpro.xkldpq</item>
+        <item>com.ubercab.driver</item>
+        <item>com.ubercab</item>
+        <item>com.cabify.driver</item>
+        <item>com.didi.global.driver</item>
+        <item>com.indriver.client</item>
+        <item>com.whatsapp</item>
+    </string-array>
+</resources>
