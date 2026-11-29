@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Security
@@ -91,6 +92,7 @@ import java.util.Locale
 fun GpsAnthiMainScreen(
     uiState: GpsAnthiUiState,
     onVerifyRootClicked: () -> Unit,
+    onRetryRootClicked: () -> Unit,
     onControlModeChanged: (ControlTabMode) -> Unit,
     onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
     onLatInputChanged: (String) -> Unit,
@@ -171,6 +173,7 @@ fun GpsAnthiMainScreen(
                 uiState = uiState,
                 onControlModeChanged = onControlModeChanged,
                 onCoverageRadiusSelected = onCoverageRadiusSelected,
+                onRetryRootClicked = onRetryRootClicked,
                 onLatInputChanged = onLatInputChanged,
                 onLngInputChanged = onLngInputChanged,
                 onApplyCoordinatesClicked = {
@@ -388,6 +391,7 @@ private fun BottomControlCard(
     uiState: GpsAnthiUiState,
     onControlModeChanged: (ControlTabMode) -> Unit,
     onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
+    onRetryRootClicked: () -> Unit,
     onLatInputChanged: (String) -> Unit,
     onLngInputChanged: (String) -> Unit,
     onApplyCoordinatesClicked: () -> Unit,
@@ -932,12 +936,43 @@ private fun BottomControlCard(
                     )
 
                     AnimatedVisibility(visible = uiState.feedbackMessage != null) {
-                        Text(
-                            text = uiState.feedbackMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WarningAmber,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                        ) {
+                            Text(
+                                text = uiState.feedbackMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
+                            )
+                            if (uiState.canRetryRootPermission) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = onRetryRootClicked,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_retry_root")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Reintentar permiso Root",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Reintentar permiso Root",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

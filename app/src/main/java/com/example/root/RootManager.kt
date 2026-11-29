@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 enum class RootStatus {
     CHECKING,
@@ -78,26 +80,72 @@ object RootManager {
     private val builderConfigured = AtomicBoolean(false)
     private val shellMutex = Mutex()
 
+    @Volatile
+    private var fallbackRootShell: Shell? = null
+
     private val _rootState = MutableStateFlow(RootDiagnostics())
     val rootState: StateFlow<RootDiagnostics> = _rootState.asStateFlow()
 
-    private fun ensureShellConfigured(timeoutSeconds: Long = 10L) {
+    fun markBuilderConfigured() {
+        builderConfigured.set(true)
+    }
+
+    private fun currentRootShell(): Shell? {
+        return Shell.getCachedShell()?.takeIf { it.isRoot }
+            ?: fallbackRootShell?.takeIf { it.isRoot }
+    }
+
+    fun hasActiveRootShell(): Boolean {
+        return currentRootShell() != null
+    }
+
+    private fun ensureShellConfigured(timeoutSeconds: Long = 15L) {
         if (builderConfigured.compareAndSet(false, true)) {
             Shell.enableVerboseLogging = BuildConfig.DEBUG
-            Shell.setDefaultBuilder(
-                Shell.Builder.create()
-                    .setFlags(Shell.FLAG_MOUNT_MASTER)
-                    .setTimeout(timeoutSeconds)
+            runCatching {
+                Shell.setDefaultBuilder(
+                    Shell.Builder.create()
+                        .setFlags(Shell.FLAG_MOUNT_MASTER)
+                        .setTimeout(timeoutSeconds)
+                )
+            }
+        }
+    }
+
+    /**
+     * Evalúa una instancia Shell obtenida explícitamente vía Shell.getShell { shell -> ... }
+     * al iniciar MainActivity y ejecuta un comando real ("id") para obligar a Magisk a
+     * disparar la ventana de autorización de Superusuario si aún no está registrada la app.
+     */
+    suspend fun evaluateStartupShell(
+        initialShell: Shell,
+        timeoutMs: Long = DEFAULT_ROOT_TIMEOUT_MS
+    ): RootDiagnostics = withContext(Dispatchers.IO) {
+        shellMutex.withLock {
+            _rootState.value = _rootState.value.copy(
+                status = RootStatus.CHECKING,
+                message = "Solicitando acceso root (Magisk / su)..."
             )
+            val suBinary = findSuBinaryPath()
+            val magiskArtifactPresent = hasMagiskArtifacts()
+            val timeoutSeconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMs).coerceAtLeast(10L)
+
+            val diagnostics = evaluateOrRetryShell(
+                candidateShell = initialShell,
+                suBinary = suBinary,
+                magiskArtifactPresent = magiskArtifactPresent,
+                timeoutSeconds = timeoutSeconds
+            )
+            _rootState.value = diagnostics
+            diagnostics
         }
     }
 
     /**
      * Verifica la presencia de binarios su/Magisk y valida acceso real de superusuario (uid=0)
-     * usando libsu exclusivamente en Dispatchers.IO.
+     * usando Shell.getShell { shell -> ... } y ejecutando "id" en Dispatchers.IO.
      *
-     * @param forceRefresh Cierra la shell cacheada para re-evaluar permisos si el usuario cambió
-     *                     la autorización en Magisk / KernelSU.
+     * @param forceRefresh Cierra la shell cacheada para re-evaluar permisos o reintentar el diálogo su.
      */
     suspend fun verifyRootAccess(
         forceRefresh: Boolean = false,
@@ -111,7 +159,7 @@ object RootManager {
 
             val suBinary = findSuBinaryPath()
             val magiskArtifactPresent = hasMagiskArtifacts()
-            val timeoutSeconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMs).coerceAtLeast(1L)
+            val timeoutSeconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMs).coerceAtLeast(10L)
             ensureShellConfigured(timeoutSeconds)
 
             if (forceRefresh || Shell.getCachedShell()?.isRoot != true) {
@@ -120,73 +168,25 @@ object RootManager {
 
             val diagnostics = try {
                 val shellResult = withTimeoutOrNull(timeoutMs) {
-                    Shell.getShell()
+                    requestShellAsync()
                 }
 
-                when {
-                    shellResult == null -> {
-                        runCatching { Shell.getCachedShell()?.close() }
-                        RootDiagnostics(
-                            status = RootStatus.TIMEOUT,
-                            suBinaryPath = suBinary,
-                            isMagiskDetected = magiskArtifactPresent,
-                            lastCheckedAtMs = System.currentTimeMillis(),
-                            message = "Tiempo de espera agotado al solicitar permiso root (${timeoutMs} ms)"
-                        )
-                    }
-
-                    shellResult.isRoot -> {
-                        val idOutput = runShellJob(shellResult, "id")
-                        val isUidZero = idOutput.output.contains("uid=0")
-                        val magiskVer = detectMagiskVersion(shellResult)
-                        val isMagisk = magiskArtifactPresent || magiskVer != null
-
-                        if (isUidZero) {
-                            RootDiagnostics(
-                                status = RootStatus.GRANTED,
-                                suBinaryPath = suBinary ?: detectSuViaShell(shellResult),
-                                isMagiskDetected = isMagisk,
-                                magiskVersion = magiskVer,
-                                uid = 0,
-                                lastCheckedAtMs = System.currentTimeMillis(),
-                                message = if (magiskVer != null) {
-                                    "Root concedido (uid=0 • $magiskVer)"
-                                } else {
-                                    "Root concedido (uid=0)"
-                                }
-                            )
-                        } else {
-                            runCatching { shellResult.close() }
-                            RootDiagnostics(
-                                status = RootStatus.DENIED,
-                                suBinaryPath = suBinary,
-                                isMagiskDetected = isMagisk,
-                                lastCheckedAtMs = System.currentTimeMillis(),
-                                message = "Shell abierta sin privilegios uid=0"
-                            )
-                        }
-                    }
-
-                    else -> {
-                        runCatching { shellResult.close() }
-                        if (suBinary != null || magiskArtifactPresent) {
-                            RootDiagnostics(
-                                status = RootStatus.DENIED,
-                                suBinaryPath = suBinary,
-                                isMagiskDetected = magiskArtifactPresent,
-                                lastCheckedAtMs = System.currentTimeMillis(),
-                                message = "Permiso root denegado o revocado en Magisk"
-                            )
-                        } else {
-                            RootDiagnostics(
-                                status = RootStatus.NOT_ROOTED,
-                                suBinaryPath = null,
-                                isMagiskDetected = false,
-                                lastCheckedAtMs = System.currentTimeMillis(),
-                                message = "Dispositivo sin binario su ni Magisk detectado"
-                            )
-                        }
-                    }
+                if (shellResult == null) {
+                    runCatching { Shell.getCachedShell()?.close() }
+                    RootDiagnostics(
+                        status = RootStatus.TIMEOUT,
+                        suBinaryPath = suBinary,
+                        isMagiskDetected = magiskArtifactPresent,
+                        lastCheckedAtMs = System.currentTimeMillis(),
+                        message = "Tiempo de espera agotado al solicitar permiso root (${timeoutMs} ms)"
+                    )
+                } else {
+                    evaluateOrRetryShell(
+                        candidateShell = shellResult,
+                        suBinary = suBinary,
+                        magiskArtifactPresent = magiskArtifactPresent,
+                        timeoutSeconds = timeoutSeconds
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -215,6 +215,95 @@ object RootManager {
         }
     }
 
+    private suspend fun requestShellAsync(): Shell = suspendCancellableCoroutine { cont ->
+        Shell.getShell { shell ->
+            if (cont.isActive) {
+                cont.resume(shell)
+            }
+        }
+    }
+
+    private fun evaluateOrRetryShell(
+        candidateShell: Shell,
+        suBinary: String?,
+        magiskArtifactPresent: Boolean,
+        timeoutSeconds: Long
+    ): RootDiagnostics {
+        // 1. Evaluar primero el shell obtenido por Shell.getShell
+        var activeShell = candidateShell
+        if (!activeShell.isRoot) {
+            // Cierra shell no-root cacheado y reintenta explícitamente "su" estándar sin --mount-master
+            runCatching { activeShell.close() }
+            runCatching { Shell.getCachedShell()?.close() }
+            runCatching { fallbackRootShell?.close() }
+            fallbackRootShell = null
+
+            val directSu = runCatching {
+                Shell.Builder.create()
+                    .setTimeout(timeoutSeconds)
+                    .build("su")
+            }.getOrNull()
+            if (directSu != null) {
+                activeShell = directSu
+                if (directSu.isRoot) {
+                    fallbackRootShell = directSu
+                }
+            }
+        }
+
+        return if (activeShell.isRoot) {
+            // Ejecuta comando real ("id") para validar uid=0 y garantizar registro en Magisk
+            val idOutput = runShellJob(activeShell, "id")
+            val isUidZero = idOutput.output.contains("uid=0")
+            val magiskVer = detectMagiskVersion(activeShell)
+            val isMagisk = magiskArtifactPresent || magiskVer != null
+
+            if (isUidZero) {
+                RootDiagnostics(
+                    status = RootStatus.GRANTED,
+                    suBinaryPath = suBinary ?: detectSuViaShell(activeShell),
+                    isMagiskDetected = isMagisk,
+                    magiskVersion = magiskVer,
+                    uid = 0,
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    message = if (magiskVer != null) {
+                        "Root concedido (uid=0 • $magiskVer)"
+                    } else {
+                        "Root concedido (uid=0)"
+                    }
+                )
+            } else {
+                runCatching { activeShell.close() }
+                RootDiagnostics(
+                    status = RootStatus.DENIED,
+                    suBinaryPath = suBinary,
+                    isMagiskDetected = isMagisk,
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    message = "Shell abierta sin privilegios uid=0"
+                )
+            }
+        } else {
+            runCatching { activeShell.close() }
+            if (suBinary != null || magiskArtifactPresent) {
+                RootDiagnostics(
+                    status = RootStatus.DENIED,
+                    suBinaryPath = suBinary,
+                    isMagiskDetected = magiskArtifactPresent,
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    message = "Permiso root denegado o sin autorizar en Magisk"
+                )
+            } else {
+                RootDiagnostics(
+                    status = RootStatus.NOT_ROOTED,
+                    suBinaryPath = null,
+                    isMagiskDetected = false,
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    message = "Dispositivo sin binario su ni Magisk detectado"
+                )
+            }
+        }
+    }
+
     /**
      * Ejecuta un comando privilegiado con timeout controlado en Dispatchers.IO.
      * Nunca lanza excepciones no controladas al llamador.
@@ -231,8 +320,8 @@ object RootManager {
             )
         }
 
-        val currentShell = Shell.getCachedShell()
-        val activeDiagnostics = if (currentShell == null || !currentShell.isRoot) {
+        val cachedRoot = currentRootShell()
+        val activeDiagnostics = if (cachedRoot == null) {
             verifyRootAccess(forceRefresh = false, timeoutMs = timeoutMs)
         } else {
             _rootState.value
@@ -247,8 +336,8 @@ object RootManager {
             )
         }
 
-        val rootShell = Shell.getCachedShell()
-        if (rootShell == null || !rootShell.isRoot) {
+        val rootShell = currentRootShell()
+        if (rootShell == null) {
             _rootState.value = _rootState.value.copy(
                 status = RootStatus.DENIED,
                 message = "La sesión root ya no está activa"
@@ -340,6 +429,8 @@ object RootManager {
     suspend fun closeSession() = withContext(Dispatchers.IO) {
         shellMutex.withLock {
             runCatching { Shell.getCachedShell()?.close() }
+            runCatching { fallbackRootShell?.close() }
+            fallbackRootShell = null
         }
     }
 

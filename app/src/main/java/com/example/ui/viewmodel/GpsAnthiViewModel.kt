@@ -108,6 +108,10 @@ data class GpsAnthiUiState(
             RootStatus.NOT_ROOTED -> "Sin Root"
             RootStatus.TIMEOUT -> "Root: Timeout"
         }
+
+    val canRetryRootPermission: Boolean
+        get() = rootDiagnostics.status != RootStatus.GRANTED &&
+            rootDiagnostics.status != RootStatus.CHECKING
 }
 
 class GpsAnthiViewModel(application: Application) : AndroidViewModel(application) {
@@ -118,7 +122,21 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             RootManager.rootState.collect { diagnostics ->
-                _uiState.update { it.copy(rootDiagnostics = diagnostics) }
+                _uiState.update { current ->
+                    current.copy(
+                        rootDiagnostics = diagnostics,
+                        feedbackMessage = if (diagnostics.status == RootStatus.GRANTED &&
+                            current.feedbackMessage?.contains("root", ignoreCase = true) == true
+                        ) {
+                            null
+                        } else {
+                            current.feedbackMessage
+                        }
+                    )
+                }
+                if (diagnostics.status == RootStatus.GRANTED) {
+                    refreshGpsAlignment()
+                }
             }
         }
         viewModelScope.launch {
@@ -153,10 +171,7 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
-        viewModelScope.launch {
-            RootManager.verifyRootAccess(forceRefresh = false)
-            refreshGpsAlignment()
-        }
+        refreshGpsAlignment()
     }
 
     fun refreshGpsAlignment() {
@@ -168,9 +183,21 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onVerifyRootClicked() {
+        onRetryRootPermissionClicked()
+    }
+
+    fun onRetryRootPermissionClicked() {
         viewModelScope.launch {
-            RootManager.verifyRootAccess(forceRefresh = true)
+            _uiState.update { it.copy(feedbackMessage = null) }
+            val diagnostics = RootManager.verifyRootAccess(forceRefresh = true)
             refreshGpsAlignment()
+            if (diagnostics.status != RootStatus.GRANTED && !XposedHookStatus.isModuleActive()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "${diagnostics.message}. Verifica Magisk (Superusuario / DenyList) y vuelve a intentar."
+                    )
+                }
+            }
         }
     }
 
@@ -435,14 +462,17 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
-            val diagnostics = RootManager.verifyRootAccess(forceRefresh = false)
+            // Fuerza Shell.getShell { ... } + comando "id" si aún no hay shell root activa
+            val diagnostics = RootManager.verifyRootAccess(
+                forceRefresh = !RootManager.hasActiveRootShell()
+            )
             refreshGpsAlignment()
             val lsposedReady = XposedHookStatus.isModuleActive()
             if (diagnostics.status != RootStatus.GRANTED && !lsposedReady) {
                 _uiState.update {
                     it.copy(
                         isSimulating = false,
-                        feedbackMessage = "Se requiere LSPosed activo o acceso root (su / Magisk) para iniciar."
+                        feedbackMessage = "Se requiere acceso root (su / Magisk) o LSPosed activo. (${diagnostics.message})"
                     )
                 }
                 return@launch

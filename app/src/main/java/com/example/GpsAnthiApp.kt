@@ -4,6 +4,8 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.example.root.RootManager
+import com.topjohnwu.superuser.Shell
 import org.osmdroid.config.Configuration
 import java.io.File
 
@@ -14,9 +16,22 @@ class GpsAnthiApp : Application() {
     }
 
     override fun onCreate() {
+        configureLibSu()
         super.onCreate()
         configureOsmdroid()
         createNotificationChannel()
+    }
+
+    private fun configureLibSu() {
+        Shell.enableVerboseLogging = BuildConfig.DEBUG
+        runCatching {
+            Shell.setDefaultBuilder(
+                Shell.Builder.create()
+                    .setFlags(Shell.FLAG_MOUNT_MASTER)
+                    .setTimeout(15)
+            )
+            RootManager.markBuilderConfigured()
+        }
     }
 
     private fun configureOsmdroid() {

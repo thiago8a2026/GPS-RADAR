@@ -16,16 +16,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.root.RootManager
 import com.example.ui.screens.GpsAnthiMainScreen
 import com.example.ui.theme.GpsSetterTheme
 import com.example.ui.viewmodel.GpsAnthiViewModel
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Fuerza la inicialización explícita de libsu y la petición su/id a Magisk al abrir MainActivity
+        if (!RootManager.hasActiveRootShell()) {
+            Shell.getShell { shell ->
+                val hasRoot = shell.isRoot
+                lifecycleScope.launch(Dispatchers.IO) {
+                    if (hasRoot) {
+                        RootManager.evaluateStartupShell(shell)
+                    } else {
+                        // Cierra shell no-root cacheada y reintenta petición su estándar con "id"
+                        RootManager.evaluateStartupShell(shell)
+                    }
+                }
+            }
+        }
 
         setContent {
             GpsSetterTheme {
@@ -58,6 +78,7 @@ class MainActivity : ComponentActivity() {
                 GpsAnthiMainScreen(
                     uiState = uiState,
                     onVerifyRootClicked = viewModel::onVerifyRootClicked,
+                    onRetryRootClicked = viewModel::onRetryRootPermissionClicked,
                     onControlModeChanged = viewModel::onControlModeChanged,
                     onCoverageRadiusSelected = viewModel::onCoverageRadiusSelected,
                     onLatInputChanged = viewModel::onLatInputChanged,
