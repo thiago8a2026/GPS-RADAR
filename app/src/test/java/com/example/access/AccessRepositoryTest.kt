@@ -1,11 +1,35 @@
 package com.example.access
 
+import com.example.ui.viewmodel.AccessViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AccessRepositoryTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun `authorized admin emails bypass payment gate immediately regardless of case`() {
@@ -25,6 +49,93 @@ class AccessRepositoryTest {
 
         assertTrue(admin2 is AccessSessionState.AdminAuthorized)
         assertEquals("gafarovargas@gmail.com", (admin2 as AccessSessionState.AdminAuthorized).email)
+    }
+
+    @Test
+    fun `master access codes grant immediate admin authorization`() {
+        val faoj = AccessCodeCodec.parseAndValidate(" admin-faoj ", todayIso = "2026-11-30")
+        val gafaro = AccessCodeCodec.parseAndValidate("ADMIN-GAFARO", todayIso = "2026-11-30")
+        val master3 = AccessCodeCodec.parseAndValidate("ADMIN-MAESTRO3", todayIso = "2026-11-30")
+
+        assertTrue(faoj is ParsedAccessCode.MasterAdmin)
+        assertEquals("faoj2013@gmail.com", (faoj as ParsedAccessCode.MasterAdmin).adminEmail)
+
+        assertTrue(gafaro is ParsedAccessCode.MasterAdmin)
+        assertEquals("gafarovargas@gmail.com", (gafaro as ParsedAccessCode.MasterAdmin).adminEmail)
+
+        assertTrue(master3 is ParsedAccessCode.MasterAdmin)
+        assertEquals(AccessConfig.MASTER_ADMIN_EMAIL_3, (master3 as ParsedAccessCode.MasterAdmin).adminEmail)
+    }
+
+    @Test
+    fun `generated client access code validates when active and blocks when tampered or expired`() {
+        val activeCode = AccessCodeCodec.generateClientCode(expiresAtIso = "2027-01-15", tag = "VIP1")
+        val parsedActive = AccessCodeCodec.parseAndValidate(activeCode, todayIso = "2026-11-30")
+
+        assertTrue(parsedActive is ParsedAccessCode.Client)
+        val activeClient = parsedActive as ParsedAccessCode.Client
+        assertFalse(activeClient.isExpired)
+        assertEquals("2027-01-15", activeClient.expiresAtIso)
+
+        val parsedExpired = AccessCodeCodec.parseAndValidate(activeCode, todayIso = "2027-01-16")
+        assertTrue(parsedExpired is ParsedAccessCode.Client)
+        assertTrue((parsedExpired as ParsedAccessCode.Client).isExpired)
+
+        val tampered = activeCode.dropLast(1) + if (activeCode.endsWith("2")) "3" else "2"
+        assertTrue(AccessCodeCodec.parseAndValidate(tampered, todayIso = "2026-11-30") is ParsedAccessCode.Unrecognized)
+    }
+
+    @Test
+    fun `access viewModel persists activation across relaunches and clears cleanly on sign out`() = runTest {
+        val fakeStore = InMemoryAccessStore()
+        var spoofingStoppedCount = 0
+        val repo = UserAccessRepository(db = null, auth = null)
+
+        val firstLaunchVm = AccessViewModel(
+            repository = repo,
+            localStore = fakeStore,
+            onStopSpoofing = { spoofingStoppedCount++ },
+            todayIsoProvider = { "2026-11-30" }
+        )
+        assertTrue(firstLaunchVm.uiState.value.session is AccessSessionState.Unactivated)
+        assertFalse(firstLaunchVm.uiState.value.isAccessGranted)
+
+        val clientCode = AccessCodeCodec.generateClientCode(expiresAtIso = "2026-12-30", tag = "C101")
+        firstLaunchVm.submitAccessCode(clientCode)
+        advanceUntilIdle()
+
+        assertTrue(firstLaunchVm.uiState.value.isAccessGranted)
+        assertTrue(firstLaunchVm.uiState.value.session is AccessSessionState.ClientAuthorized)
+
+        // Simular reapertura de la app: entra directo al mapa sin pedir código
+        val relaunchVm = AccessViewModel(
+            repository = repo,
+            localStore = fakeStore,
+            onStopSpoofing = { spoofingStoppedCount++ },
+            todayIsoProvider = { "2026-12-10" }
+        )
+        assertTrue(relaunchVm.uiState.value.isAccessGranted)
+        assertTrue(relaunchVm.uiState.value.session is AccessSessionState.ClientAuthorized)
+
+        // Simular reapertura con código vencido: bloquea y detiene simulación
+        val expiredLaunchVm = AccessViewModel(
+            repository = repo,
+            localStore = fakeStore,
+            onStopSpoofing = { spoofingStoppedCount++ },
+            todayIsoProvider = { "2027-01-05" }
+        )
+        assertFalse(expiredLaunchVm.uiState.value.isAccessGranted)
+        assertTrue(expiredLaunchVm.uiState.value.session is AccessSessionState.ClientBlocked)
+        assertEquals(
+            SubscriptionAccessStatus.VENCIDO,
+            (expiredLaunchVm.uiState.value.session as AccessSessionState.ClientBlocked).status
+        )
+        assertTrue(spoofingStoppedCount >= 1)
+
+        // Cambiar / cerrar código limpia la activación local
+        expiredLaunchVm.signOutOrChangeCode()
+        assertNull(fakeStore.loadSavedActivation())
+        assertTrue(expiredLaunchVm.uiState.value.session is AccessSessionState.Unactivated)
     }
 
     @Test
@@ -83,5 +194,31 @@ class AccessRepositoryTest {
         assertEquals("ANDREZ LESMES", blocked.nequiHolder)
         assertEquals(AccessConfig.PLAN_PRICE_VALUE, blocked.planValue)
         assertEquals(AccessConfig.WHATSAPP_NUMBER, blocked.whatsappNumber)
+    }
+
+    private class InMemoryAccessStore : AccessPersistence {
+        private var savedActivation: SavedActivation? = null
+        private val entries = mutableListOf<IssuedAccessEntry>()
+
+        override fun loadSavedActivation(): SavedActivation? = savedActivation
+
+        override fun saveActivation(activation: SavedActivation) {
+            savedActivation = activation
+        }
+
+        override fun clearActivation() {
+            savedActivation = null
+        }
+
+        override fun loadIssuedEntries(): List<IssuedAccessEntry> = entries.toList()
+
+        override fun upsertIssuedEntry(entry: IssuedAccessEntry) {
+            entries.removeAll { it.id == entry.id }
+            entries.add(0, entry)
+        }
+
+        override fun deleteIssuedEntry(idOrLabel: String) {
+            entries.removeAll { it.id.equals(idOrLabel, ignoreCase = true) || it.label.equals(idOrLabel, ignoreCase = true) }
+        }
     }
 }

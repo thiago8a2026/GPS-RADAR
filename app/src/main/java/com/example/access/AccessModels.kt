@@ -93,6 +93,7 @@ data class UsuarioFirestoreDto(
     @DocumentId val id: String = "",
     val email: String = "",
     val uid: String = "",
+    val codigoAcceso: String = "",
     val estado: String = SubscriptionAccessStatus.PENDIENTE.firestoreValue,
     val fechaVencimiento: String? = null,
     val expiresAt: String? = null,
@@ -107,6 +108,7 @@ data class UsuarioFirestoreDto(
         return UserAccessRecord(
             email = resolvedEmail,
             uid = uid.trim(),
+            accessCode = AccessConfig.normalizeCode(codigoAcceso),
             rawStatus = SubscriptionAccessStatus.fromString(estado),
             expiresAt = resolvedExpiry,
             notes = notas.trim(),
@@ -119,6 +121,7 @@ data class UsuarioFirestoreDto(
 data class UserAccessRecord(
     val email: String,
     val uid: String = "",
+    val accessCode: String = "",
     val rawStatus: SubscriptionAccessStatus,
     val expiresAt: String? = null,
     val notes: String = "",
@@ -145,22 +148,27 @@ data class UserAccessRecord(
 }
 
 sealed interface AccessSessionState {
+    data object Unactivated : AccessSessionState
+
     data class Checking(val email: String) : AccessSessionState
 
     data class AdminAuthorized(
-        val email: String
+        val email: String,
+        val accessCode: String = ""
     ) : AccessSessionState
 
     data class ClientAuthorized(
         val email: String,
         val status: SubscriptionAccessStatus,
-        val expiresAt: String?
+        val expiresAt: String?,
+        val accessCode: String = ""
     ) : AccessSessionState
 
     data class ClientBlocked(
         val email: String,
         val status: SubscriptionAccessStatus,
         val expiresAt: String?,
+        val accessCode: String = "",
         val planValue: String = AccessConfig.PLAN_PRICE_VALUE,
         val whatsappNumber: String = AccessConfig.WHATSAPP_NUMBER,
         val nequiNumber: String = AccessConfig.NEQUI_NUMBER,

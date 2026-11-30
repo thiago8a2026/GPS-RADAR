@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,12 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -30,23 +23,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.access.AccessSessionState
+import com.example.access.SharedPreferencesAccessStore
 import com.example.access.UserAccessRepository
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.authStateFlow
-import com.example.auth.resolveDefaultWebClientId
-import com.example.auth.safeCreateCredentialManager
-import com.example.auth.safeGetFirebaseAuth
-import com.example.auth.signOutFromGoogle
 import com.example.service.LocationSpooferService
 import com.example.ui.screens.AccessGateScreen
 import com.example.ui.screens.AdminUsersModal
-import com.example.ui.screens.GoogleSignInScreen
 import com.example.ui.screens.GpsAnthiMainScreen
 import com.example.ui.theme.GpsSetterTheme
 import com.example.ui.viewmodel.AccessViewModel
 import com.example.ui.viewmodel.GpsAnthiViewModel
 import com.example.xposed.XposedStateBridge
-import kotlinx.coroutines.flow.flowOf
 
 class MainActivity : ComponentActivity() {
 
@@ -65,150 +51,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GpsAnthiRoot() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { safeCreateCredentialManager(context) }
-    val auth = remember(context) { safeGetFirebaseAuth(context) }
-    val hasWebClientId = remember(context) { resolveDefaultWebClientId(context).isNotBlank() }
-    val isFirebaseConfigured = auth != null && hasWebClientId
 
-    val authFlow = remember(auth) {
-        auth?.authStateFlow() ?: flowOf(null)
-    }
-    val currentUser by authFlow.collectAsStateWithLifecycle(
-        initialValue = runCatching { auth?.currentUser }.getOrNull()
-    )
-
-    var autoSignInAttempted by remember { mutableStateOf(false) }
-    var isAutoSigningIn by remember { mutableStateOf(false) }
-    var isLocalTestMode by rememberSaveable { mutableStateOf(false) }
-    var authErrorMessage by remember(auth, hasWebClientId) {
-        mutableStateOf(
-            when {
-                auth == null -> GpsAnthiApp.firebaseInitError
-                    ?: "Firebase no está configurado en esta compilación (falta google-services.json)."
-                !hasWebClientId -> "Falta configurar default_web_client_id en google-services.json para iniciar sesión con Google."
-                else -> null
-            }
-        )
-    }
-
-    LaunchedEffect(currentUser, auth, hasWebClientId) {
-        if (!isFirebaseConfigured) {
-            isAutoSigningIn = false
-            return@LaunchedEffect
-        }
-        isLocalTestMode = false
-        if (currentUser == null && !autoSignInAttempted) {
-            autoSignInAttempted = true
-            isAutoSigningIn = true
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                    isAutoSigningIn = false
-                    authErrorMessage = null
-                },
-                onUnauthenticated = {
-                    isAutoSigningIn = false
-                },
-                scope = scope
-            )
-        } else if (currentUser != null) {
-            isAutoSigningIn = false
-            authErrorMessage = null
-        }
-    }
-
-    val user = currentUser
-    when {
-        user != null -> {
-            val uid = user.uid
-            val email = user.email.orEmpty()
-
-            key(uid) {
-                AuthenticatedGpsAnthiSession(
-                    uid = uid,
-                    email = email,
-                    onSignOut = {
-                        val appContext = context.applicationContext ?: context
-                        runCatching {
-                            if (LocationSpooferService.serviceState.value.isRunning) {
-                                LocationSpooferService.stop(appContext)
-                            }
-                            XposedStateBridge.clearState(appContext)
-                        }
-                        autoSignInAttempted = true
-                        signOutFromGoogle(
-                            context = appContext,
-                            credentialManager = credentialManager,
-                            scope = scope
-                        )
-                    }
-                )
-            }
-        }
-
-        !isFirebaseConfigured && isLocalTestMode -> {
-            LocalPreviewGpsAnthiSession(
-                onExitLocalMode = {
-                    val appContext = context.applicationContext ?: context
-                    runCatching {
-                        if (LocationSpooferService.serviceState.value.isRunning) {
-                            LocationSpooferService.stop(appContext)
-                        }
-                        XposedStateBridge.clearState(appContext)
-                    }
-                    isLocalTestMode = false
-                }
-            )
-        }
-
-        else -> {
-            GoogleSignInScreen(
-                isAutoSigningIn = isAutoSigningIn,
-                authErrorMessage = authErrorMessage,
-                onAuthSuccess = { authErrorMessage = null },
-                onAuthError = { msg -> authErrorMessage = msg },
-                showLocalModeOption = !isFirebaseConfigured,
-                onContinueLocalMode = { isLocalTestMode = true },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
-}
-
-@Composable
-private fun LocalPreviewGpsAnthiSession(
-    onExitLocalMode: () -> Unit
-) {
-    val gpsViewModel: GpsAnthiViewModel = viewModel(key = "local_test_mode")
-
-    BackHandler(onBack = onExitLocalMode)
-
-    LocationPermissionEffect(
-        enabled = true,
-        gpsViewModel = gpsViewModel
-    )
-
-    GpsAnthiWorkspaceContent(
-        gpsViewModel = gpsViewModel,
-        userEmail = "Modo prueba local",
-        isAdmin = false,
-        subscriptionExpiry = null,
-        onOpenAdminPanel = {},
-        onSignOutClicked = onExitLocalMode,
-        modifier = Modifier.fillMaxSize()
-    )
-}
-
-@Composable
-private fun AuthenticatedGpsAnthiSession(
-    uid: String,
-    email: String,
-    onSignOut: () -> Unit
-) {
     val accessViewModel: AccessViewModel = viewModel(
-        key = uid,
+        key = "gps_anthi_access_root",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -216,8 +61,7 @@ private fun AuthenticatedGpsAnthiSession(
                 }
                 AccessViewModel(
                     repository = UserAccessRepository(app),
-                    userEmail = email,
-                    userUid = uid,
+                    localStore = SharedPreferencesAccessStore(app),
                     onStopSpoofing = {
                         runCatching {
                             if (LocationSpooferService.serviceState.value.isRunning) {
@@ -230,8 +74,8 @@ private fun AuthenticatedGpsAnthiSession(
             }
         }
     )
-    val gpsViewModel: GpsAnthiViewModel = viewModel(key = uid)
 
+    val gpsViewModel: GpsAnthiViewModel = viewModel(key = "gps_anthi_workspace")
     val accessState by accessViewModel.uiState.collectAsStateWithLifecycle()
     val adminUsersState by accessViewModel.adminUsersState.collectAsStateWithLifecycle()
 
@@ -243,8 +87,19 @@ private fun AuthenticatedGpsAnthiSession(
     if (!accessState.isAccessGranted) {
         AccessGateScreen(
             uiState = accessState,
+            onAccessCodeInputChanged = accessViewModel::onAccessCodeInputChanged,
+            onSubmitAccessCode = { accessViewModel.submitAccessCode() },
             onRecheckAccess = accessViewModel::recheckCurrentAccess,
-            onSwitchAccount = onSignOut,
+            onSwitchCode = {
+                val appContext = context.applicationContext ?: context
+                runCatching {
+                    if (LocationSpooferService.serviceState.value.isRunning) {
+                        LocationSpooferService.stop(appContext)
+                    }
+                    XposedStateBridge.clearState(appContext)
+                }
+                accessViewModel.signOutOrChangeCode()
+            },
             modifier = Modifier.fillMaxSize()
         )
     } else {
@@ -257,7 +112,16 @@ private fun AuthenticatedGpsAnthiSession(
                 isAdmin = accessState.isAdmin,
                 subscriptionExpiry = expiry,
                 onOpenAdminPanel = accessViewModel::openAdminPanel,
-                onSignOutClicked = onSignOut,
+                onSignOutClicked = {
+                    val appContext = context.applicationContext ?: context
+                    runCatching {
+                        if (LocationSpooferService.serviceState.value.isRunning) {
+                            LocationSpooferService.stop(appContext)
+                        }
+                        XposedStateBridge.clearState(appContext)
+                    }
+                    accessViewModel.signOutOrChangeCode()
+                },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -272,7 +136,8 @@ private fun AuthenticatedGpsAnthiSession(
                     onNewEmailChanged = accessViewModel::onAdminNewEmailChanged,
                     onNewExpiryChanged = accessViewModel::onAdminNewExpiryChanged,
                     onNewStatusChanged = accessViewModel::onAdminNewStatusChanged,
-                    onSaveUserClicked = accessViewModel::saveOrUpdateUserFromAdminForm,
+                    onQuickGenerateDays = accessViewModel::generateQuickClientCode,
+                    onSaveUserClicked = { accessViewModel.saveOrUpdateUserFromAdminForm() },
                     onQuickUpdateUser = accessViewModel::quickUpdateUser,
                     onDeleteUser = accessViewModel::deleteUser
                 )

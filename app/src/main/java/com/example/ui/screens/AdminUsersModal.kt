@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -20,10 +23,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +49,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,15 +87,20 @@ fun AdminUsersModal(
     onNewEmailChanged: (String) -> Unit,
     onNewExpiryChanged: (String) -> Unit,
     onNewStatusChanged: (SubscriptionAccessStatus) -> Unit,
+    onQuickGenerateDays: (Int) -> Unit,
     onSaveUserClicked: () -> Unit,
     onQuickUpdateUser: (UserAccessRecord, SubscriptionAccessStatus, Int?) -> Unit,
     onDeleteUser: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val todayIso = AccessDateHelper.todayIsoDate()
     val allUsers = (usersState as? AdminUsersUiState.Success)?.users.orEmpty()
     val query = AccessConfig.normalizeEmail(uiState.adminSearchQuery)
     val filteredUsers = allUsers.filter { user ->
-        val matchesQuery = query.isEmpty() || user.email.contains(query)
+        val matchesQuery = query.isEmpty() ||
+            user.email.lowercase().contains(query) ||
+            user.accessCode.lowercase().contains(query)
         val effective = user.effectiveStatus(todayIso)
         val matchesFilter = when (uiState.adminFilter) {
             AdminUserFilter.ALL -> true
@@ -151,7 +164,7 @@ fun AdminUsersModal(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Todopoderoso: $adminEmail",
+                            text = "Acceso maestro: $adminEmail",
                             color = ActiveGreen,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -170,17 +183,25 @@ fun AdminUsersModal(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Firestore en tiempo real • Activos: $activeCount • Pendientes: $pendingCount • Vencidos: $expiredCount",
+                    text = "Códigos maestros: ADMIN-FAOJ • ADMIN-GAFARO • ADMIN-MAESTRO3",
+                    color = CyberCyan,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = "Activos: $activeCount • Pendientes: $pendingCount • Vencidos: $expiredCount",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Formulario rápido para guardar/actualizar en Firestore `usuarios`
+                // Generador rápido de códigos de acceso de cliente
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = DeepSpace.copy(alpha = 0.72f),
@@ -198,13 +219,13 @@ fun AdminUsersModal(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.PersonAdd,
+                                imageVector = Icons.Default.Key,
                                 contentDescription = null,
                                 tint = CyberCyan,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Agregar o modificar cliente en Firestore",
+                                text = "Generar código de acceso para cliente",
                                 color = CyberCyan,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
@@ -218,13 +239,13 @@ fun AdminUsersModal(
                             OutlinedTextField(
                                 value = uiState.adminNewEmail,
                                 onValueChange = onNewEmailChanged,
-                                label = { Text("Correo cliente") },
+                                label = { Text("Cliente / nota (opcional)") },
                                 singleLine = true,
                                 enabled = !uiState.isSavingAdminChange,
                                 colors = fieldColors,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
-                                    .weight(1.4f)
+                                    .weight(1.35f)
                                     .testTag("et_admin_new_email")
                             )
                             OutlinedTextField(
@@ -246,6 +267,46 @@ fun AdminUsersModal(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            listOf(7, 30, 90).forEach { days ->
+                                FilledTonalButton(
+                                    onClick = { onQuickGenerateDays(days) },
+                                    enabled = !uiState.isSavingAdminChange,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = CardSurface,
+                                        contentColor = CyberCyan
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp)
+                                        .testTag("btn_quick_gen_${days}d")
+                                ) {
+                                    Text("+${days}d", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            Button(
+                                onClick = onSaveUserClicked,
+                                enabled = !uiState.isSavingAdminChange,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyberCyan,
+                                    contentColor = DeepSpace
+                                ),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_admin_save_user")
+                            ) {
+                                Text("Generar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             SubscriptionAccessStatus.entries.forEach { status ->
                                 val selected = uiState.adminNewStatus == status
                                 FilterChip(
@@ -259,20 +320,78 @@ fun AdminUsersModal(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Button(
-                                onClick = onSaveUserClicked,
-                                enabled = !uiState.isSavingAdminChange,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CyberCyan,
-                                    contentColor = DeepSpace
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = !uiState.lastGeneratedClientCode.isNullOrBlank()) {
+                    val code = uiState.lastGeneratedClientCode.orEmpty()
+                    val expiry = uiState.lastGeneratedClientExpiry.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ActiveGreen.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ActiveGreen.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("card_generated_code_result")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = code,
+                                    color = ActiveGreen,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Vence: $expiry",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(code))
+                                    Toast.makeText(context, "Código $code copiado", Toast.LENGTH_SHORT).show()
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = CardSurface,
+                                    contentColor = CyberCyan
                                 ),
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("btn_admin_save_user")
+                                    .heightIn(min = 40.dp)
+                                    .testTag("btn_copy_generated_code")
                             ) {
-                                Text("Guardar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copiar código", modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copiar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    shareCodeViaWhatsApp(context, code, expiry, uiState.lastGeneratedClientLabel.orEmpty())
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = ActiveGreen.copy(alpha = 0.22f),
+                                    contentColor = ActiveGreen
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("btn_share_code_whatsapp")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar por WhatsApp", modifier = Modifier.size(15.dp))
                             }
                         }
                     }
@@ -292,7 +411,7 @@ fun AdminUsersModal(
                 OutlinedTextField(
                     value = uiState.adminSearchQuery,
                     onValueChange = onSearchChanged,
-                    placeholder = { Text("Buscar por correo…") },
+                    placeholder = { Text("Buscar por cliente o código…") },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary)
                     },
@@ -362,18 +481,22 @@ fun AdminUsersModal(
                             if (filteredUsers.isEmpty()) {
                                 item {
                                     Text(
-                                        text = "No hay usuarios registrados que coincidan con el filtro.",
+                                        text = "Aún no hay códigos generados. Usa +7d / +30d / +90d arriba para crear uno.",
                                         color = TextSecondary,
                                         fontSize = 13.sp,
                                         modifier = Modifier.padding(16.dp)
                                     )
                                 }
                             } else {
-                                items(filteredUsers, key = { it.email }) { user ->
+                                items(filteredUsers, key = { "${it.email}_${it.accessCode}" }) { user ->
                                     AdminUserRow(
                                         user = user,
                                         todayIso = todayIso,
                                         isBusy = uiState.isSavingAdminChange,
+                                        onCopyCode = { code ->
+                                            clipboardManager.setText(AnnotatedString(code))
+                                            Toast.makeText(context, "Código $code copiado", Toast.LENGTH_SHORT).show()
+                                        },
                                         onActivate30Days = {
                                             onQuickUpdateUser(user, SubscriptionAccessStatus.ACTIVO, 30)
                                         },
@@ -384,7 +507,7 @@ fun AdminUsersModal(
                                             onQuickUpdateUser(user, SubscriptionAccessStatus.VENCIDO, null)
                                         },
                                         onDelete = {
-                                            onDeleteUser(user.email)
+                                            onDeleteUser(user.email.ifBlank { user.accessCode })
                                         }
                                     )
                                 }
@@ -402,6 +525,7 @@ private fun AdminUserRow(
     user: UserAccessRecord,
     todayIso: String,
     isBusy: Boolean,
+    onCopyCode: (String) -> Unit,
     onActivate30Days: () -> Unit,
     onMarkPending: () -> Unit,
     onMarkExpired: () -> Unit,
@@ -429,7 +553,7 @@ private fun AdminUserRow(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = user.email,
+                    text = user.email.ifBlank { user.accessCode },
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
@@ -451,6 +575,19 @@ private fun AdminUserRow(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
+                if (user.accessCode.isNotBlank()) {
+                    IconButton(
+                        onClick = { onCopyCode(user.accessCode) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copiar código ${user.accessCode}",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onDelete,
                     enabled = !isBusy,
@@ -458,11 +595,22 @@ private fun AdminUserRow(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Eliminar usuario ${user.email}",
+                        contentDescription = "Eliminar registro ${user.email}",
                         tint = TextSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
+            }
+
+            if (user.accessCode.isNotBlank()) {
+                Text(
+                    text = "Código: ${user.accessCode}",
+                    color = CyberCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             val expiryInfo = buildString {
@@ -493,7 +641,7 @@ private fun AdminUserRow(
                         .weight(1f)
                         .heightIn(min = 40.dp)
                 ) {
-                    Text("+30d Activo", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("+30d Código", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -523,6 +671,29 @@ private fun AdminUserRow(
                 }
             }
         }
+    }
+}
+
+private fun shareCodeViaWhatsApp(
+    context: android.content.Context,
+    code: String,
+    expiry: String,
+    label: String
+) {
+    val msg = buildString {
+        appendLine("Hola${if (label.isNotBlank() && !label.startsWith("ANTHI-")) " $label" else ""}, aquí tienes tu Código de Acceso para GPS ANTHI:")
+        appendLine(code)
+        appendLine("Vigencia hasta: $expiry")
+        append("Pégalo en la pantalla inicial y pulsa 'Activar acceso'.")
+    }
+    val intent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("https://wa.me/?text=${Uri.encode(msg)}")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, "No se pudo abrir WhatsApp.", Toast.LENGTH_SHORT).show()
     }
 }
 

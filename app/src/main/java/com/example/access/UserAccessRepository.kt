@@ -17,12 +17,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 /**
- * Repositorio Cloud Firestore para gestión de suscripciones Nequi en la colección `usuarios`.
- * Siempre utiliza la base de datos configurada en `R.string.firestore_database_id` de forma segura.
+ * Repositorio opcional de Cloud Firestore para sincronizar suscripciones Nequi en la colección `usuarios`.
+ * Si Firebase / Google Auth no están configurados en el APK (por ejemplo en compilaciones sin
+ * `google-services.json`), degrada de forma segura sin bloquear ni provocar cierres.
  */
 class UserAccessRepository(
     private val db: FirebaseFirestore?,
@@ -36,69 +38,61 @@ class UserAccessRepository(
     private fun resolveAuth(): FirebaseAuth? =
         auth ?: runCatching { Firebase.auth }.getOrNull()
 
+    fun isCloudSyncAvailable(): Boolean {
+        return db != null && resolveAuth()?.currentUser?.uid?.isNotBlank() == true
+    }
+
     private fun requireFirestore(): FirebaseFirestore {
         return db ?: throw IllegalStateException(
-            "Cloud Firestore no está inicializado en esta compilación."
+            "Cloud Firestore no está configurado en esta compilación."
         )
     }
 
     private fun requireUserId(): String {
         return resolveAuth()?.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("El usuario debe iniciar sesión con Google antes de acceder a Firestore.")
+            ?: throw IllegalStateException("Sesión en la nube no activa; operando con validación local.")
     }
 
-    suspend fun ensureAndFetchClientAccess(
-        rawEmail: String,
-        uid: String,
+    suspend fun fetchClientRecordByIdentifier(
+        rawIdentifier: String,
         forceServerRefresh: Boolean = false,
         todayIso: String = AccessDateHelper.todayIsoDate()
     ): Result<AccessSessionState> {
-        val normalizedEmail = AccessConfig.normalizeEmail(rawEmail)
-        val docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$normalizedEmail"
+        val cleanEmail = AccessConfig.normalizeEmail(rawIdentifier)
+        val docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$cleanEmail"
         return try {
-            val activeUid = requireUserId()
-            check(activeUid == uid) { "La sesión de usuario cambió; se cancela la consulta." }
-            require(normalizedEmail.isNotBlank()) { "El correo autenticado no puede estar vacío." }
-
-            if (AccessConfig.isAdminEmail(normalizedEmail)) {
-                return Result.success(AccessSessionState.AdminAuthorized(email = normalizedEmail))
+            AccessConfig.resolveMasterAdminEmail(rawIdentifier)?.let { adminEmail ->
+                return Result.success(
+                    AccessSessionState.AdminAuthorized(
+                        email = adminEmail,
+                        accessCode = AccessConfig.resolveMasterCode(rawIdentifier) ?: adminEmail
+                    )
+                )
             }
 
+            requireUserId()
             val firestore = requireFirestore()
-            val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
-                .document(normalizedEmail)
             val source = if (forceServerRefresh) Source.SERVER else Source.DEFAULT
-            val snapshot = docRef.get(source).await()
 
-            val record = if (!snapshot.exists()) {
-                val createPayload = mapOf(
-                    "email" to normalizedEmail,
-                    "uid" to activeUid,
-                    "estado" to SubscriptionAccessStatus.PENDIENTE.firestoreValue,
-                    "notas" to "Registro automático Google",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                docRef.set(createPayload).await()
-                UserAccessRecord(
-                    email = normalizedEmail,
-                    uid = activeUid,
-                    rawStatus = SubscriptionAccessStatus.PENDIENTE,
-                    expiresAt = null,
-                    notes = "Registro automático Google"
-                )
-            } else {
+            val snapshot = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
+                .document(cleanEmail)
+                .get(source)
+                .await()
+
+            val record = if (snapshot.exists()) {
                 snapshot.toObject(
                     UsuarioFirestoreDto::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.toDomainRecord() ?: UserAccessRecord(
-                    email = normalizedEmail,
-                    uid = activeUid,
-                    rawStatus = SubscriptionAccessStatus.PENDIENTE
-                )
+                )?.toDomainRecord()
+            } else {
+                null
             }
 
-            Result.success(evaluateRecord(normalizedEmail, record, todayIso))
+            if (record == null) {
+                return Result.failure(IllegalArgumentException("Código o registro no encontrado en Firestore."))
+            }
+
+            Result.success(evaluateRecord(cleanEmail, record, todayIso))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -107,80 +101,52 @@ class UserAccessRepository(
         }
     }
 
-    fun observeClientRecord(rawEmail: String): Flow<UserAccessRecord?> = flow {
-        val uid = requireUserId()
-        val firestore = requireFirestore()
-        val normalizedEmail = AccessConfig.normalizeEmail(rawEmail)
-        val docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$normalizedEmail"
+    fun observeAllUsers(): Flow<List<UserAccessRecord>> {
+        if (!isCloudSyncAvailable()) {
+            return flowOf(emptyList())
+        }
+        return flow {
+            val uid = requireUserId()
+            val firestore = requireFirestore()
+            val path = AccessConfig.FIRESTORE_COLLECTION_USUARIOS
 
-        emitAll(
-            firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
-                .document(normalizedEmail)
-                .snapshots()
-                .map { snapshot ->
-                    if (!snapshot.exists()) {
-                        null
-                    } else {
-                        snapshot.toObject(
-                            UsuarioFirestoreDto::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )?.toDomainRecord()
+            emitAll(
+                firestore.collection(path)
+                    .snapshots()
+                    .map { querySnapshot ->
+                        querySnapshot.documents
+                            .mapNotNull { doc ->
+                                doc.toObject(
+                                    UsuarioFirestoreDto::class.java,
+                                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                )?.toDomainRecord()
+                            }
+                            .sortedWith(
+                                compareBy<UserAccessRecord> { it.effectiveStatus().ordinal }
+                                    .thenBy { it.email }
+                            )
                     }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && resolveAuth()?.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.GET, docPath)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeAllUsers(): Flow<List<UserAccessRecord>> = flow {
-        val uid = requireUserId()
-        val firestore = requireFirestore()
-        val path = AccessConfig.FIRESTORE_COLLECTION_USUARIOS
-
-        emitAll(
-            firestore.collection(path)
-                .snapshots()
-                .map { querySnapshot ->
-                    querySnapshot.documents
-                        .mapNotNull { doc ->
-                            doc.toObject(
-                                UsuarioFirestoreDto::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )?.toDomainRecord()
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && resolveAuth()?.currentUser?.uid == uid) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                         }
-                        .sortedWith(
-                            compareBy<UserAccessRecord> { it.effectiveStatus().ordinal }
-                                .thenBy { it.email }
-                        )
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && resolveAuth()?.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        emit(emptyList())
                     }
-                    throw error
-                }
-        )
+            )
+        }
     }
 
     suspend fun adminUpsertUser(
         rawEmail: String,
         status: SubscriptionAccessStatus,
         expiresAt: String?,
-        notes: String = ""
+        notes: String = "",
+        accessCode: String = ""
     ): Result<Unit> {
         val cleanEmail = AccessConfig.normalizeEmail(rawEmail)
         var docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$cleanEmail"
@@ -197,6 +163,7 @@ class UserAccessRepository(
                 }
             }
             val cleanNotes = notes.trim().take(300)
+            val cleanCode = AccessConfig.normalizeCode(accessCode)
 
             val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(cleanEmail)
@@ -209,6 +176,9 @@ class UserAccessRepository(
                     "notas" to cleanNotes,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanCode.isNotEmpty()) {
+                    updatePayload["codigoAcceso"] = cleanCode
+                }
                 if (cleanExpiry != null) {
                     updatePayload["fechaVencimiento"] = cleanExpiry
                 } else {
@@ -219,6 +189,7 @@ class UserAccessRepository(
                 @Suppress("UNCHECKED_CAST")
                 val createPayload = mapOf(
                     "email" to cleanEmail,
+                    "codigoAcceso" to cleanCode.ifEmpty { null },
                     "estado" to status.firestoreValue,
                     "fechaVencimiento" to cleanExpiry,
                     "notas" to cleanNotes.ifEmpty { null },
@@ -243,7 +214,7 @@ class UserAccessRepository(
         return try {
             requireUserId()
             val firestore = requireFirestore()
-            require(cleanEmail.isNotBlank()) { "El correo no puede estar vacío." }
+            require(cleanEmail.isNotBlank()) { "El identificador no puede estar vacío." }
             val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(cleanEmail)
             docPath = docRef.path
@@ -289,14 +260,18 @@ class UserAccessRepository(
         ): AccessSessionState {
             val normalizedEmail = AccessConfig.normalizeEmail(rawEmail)
             if (AccessConfig.isAdminEmail(normalizedEmail)) {
-                return AccessSessionState.AdminAuthorized(email = normalizedEmail)
+                return AccessSessionState.AdminAuthorized(
+                    email = normalizedEmail,
+                    accessCode = AccessConfig.resolveMasterCode(normalizedEmail) ?: normalizedEmail
+                )
             }
 
             if (record != null && record.isAuthorized(todayIso)) {
                 return AccessSessionState.ClientAuthorized(
                     email = normalizedEmail,
                     status = SubscriptionAccessStatus.ACTIVO,
-                    expiresAt = record.expiresAt
+                    expiresAt = record.expiresAt,
+                    accessCode = record.accessCode
                 )
             }
 
@@ -304,6 +279,7 @@ class UserAccessRepository(
                 email = normalizedEmail,
                 status = record?.effectiveStatus(todayIso) ?: SubscriptionAccessStatus.PENDIENTE,
                 expiresAt = record?.expiresAt,
+                accessCode = record?.accessCode.orEmpty(),
                 planValue = AccessConfig.PLAN_PRICE_VALUE,
                 whatsappNumber = AccessConfig.WHATSAPP_NUMBER,
                 nequiNumber = AccessConfig.NEQUI_NUMBER,
