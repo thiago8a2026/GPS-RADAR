@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Warning
@@ -76,7 +77,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.access.AccessSessionState
 import com.example.access.SubscriptionAccessStatus
@@ -100,7 +100,9 @@ fun GoogleSignInScreen(
     authErrorMessage: String?,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showLocalModeOption: Boolean = false,
+    onContinueLocalMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -279,6 +281,52 @@ fun GoogleSignInScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showLocalModeOption) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(color = CardSurface)
+
+                                OutlinedButton(
+                                    onClick = onContinueLocalMode,
+                                    enabled = !busy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = CyberCyan.copy(alpha = 0.08f),
+                                        contentColor = CyberCyan
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp)
+                                        .testTag("btn_continue_local_demo")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Map,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = stringResource(R.string.access_local_mode_button),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+
+                                Text(
+                                    text = stringResource(R.string.access_local_mode_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }

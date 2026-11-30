@@ -6,6 +6,8 @@
     <string name="access_login_subtitle">Inicia sesión con tu cuenta de Google en un toque para validar tu acceso autorizado o suscripción mensual.</string>
     <string name="access_google_button">Continuar con Google</string>
     <string name="access_google_signing_in">Conectando con Google…</string>
+    <string name="access_local_mode_button">Continuar en modo prueba local</string>
+    <string name="access_local_mode_hint">Permite abrir el mapa, dibujar rutas, guardar lugares y probar los modos LSPosed / Root / Sin Root mientras configuras google-services.json.</string>
     <string name="access_checking_label">Consultando estado en Firestore…</string>
 
     <string name="paywall_title_pending">Validación de suscripción pendiente</string>
