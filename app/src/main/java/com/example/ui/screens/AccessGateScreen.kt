@@ -81,6 +81,7 @@ import com.example.R
 import com.example.access.AccessSessionState
 import com.example.access.SubscriptionAccessStatus
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.safeCreateCredentialManager
 import com.example.ui.theme.ActiveGreen
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.CriticalRed
@@ -103,7 +104,7 @@ fun GoogleSignInScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { safeCreateCredentialManager(context) }
     var isButtonLoading by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 

@@ -1,6 +1,7 @@
 package com.example.access
 
 import android.content.Context
+import com.example.GpsAnthiApp
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -14,27 +15,35 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 /**
  * Repositorio Cloud Firestore para gestión de suscripciones Nequi en la colección `usuarios`.
- * Siempre utiliza la base de datos configurada en `R.string.firestore_database_id`.
+ * Siempre utiliza la base de datos configurada en `R.string.firestore_database_id` de forma segura.
  */
 class UserAccessRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = safeCreateFirestore(context),
+        auth = safeResolveAuth(context)
     )
 
+    private fun resolveAuth(): FirebaseAuth? =
+        auth ?: runCatching { Firebase.auth }.getOrNull()
+
+    private fun requireFirestore(): FirebaseFirestore {
+        return db ?: throw IllegalStateException(
+            "Cloud Firestore no está inicializado en esta compilación."
+        )
+    }
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        return resolveAuth()?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("El usuario debe iniciar sesión con Google antes de acceder a Firestore.")
     }
 
@@ -55,7 +64,8 @@ class UserAccessRepository(
                 return Result.success(AccessSessionState.AdminAuthorized(email = normalizedEmail))
             }
 
-            val docRef = db.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
+            val firestore = requireFirestore()
+            val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(normalizedEmail)
             val source = if (forceServerRefresh) Source.SERVER else Source.DEFAULT
             val snapshot = docRef.get(source).await()
@@ -99,11 +109,12 @@ class UserAccessRepository(
 
     fun observeClientRecord(rawEmail: String): Flow<UserAccessRecord?> = flow {
         val uid = requireUserId()
+        val firestore = requireFirestore()
         val normalizedEmail = AccessConfig.normalizeEmail(rawEmail)
         val docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$normalizedEmail"
 
         emitAll(
-            db.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
+            firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(normalizedEmail)
                 .snapshots()
                 .map { snapshot ->
@@ -122,7 +133,7 @@ class UserAccessRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && resolveAuth()?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.GET, docPath)
                     }
                     throw error
@@ -132,10 +143,11 @@ class UserAccessRepository(
 
     fun observeAllUsers(): Flow<List<UserAccessRecord>> = flow {
         val uid = requireUserId()
+        val firestore = requireFirestore()
         val path = AccessConfig.FIRESTORE_COLLECTION_USUARIOS
 
         emitAll(
-            db.collection(path)
+            firestore.collection(path)
                 .snapshots()
                 .map { querySnapshot ->
                     querySnapshot.documents
@@ -156,7 +168,7 @@ class UserAccessRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && resolveAuth()?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -174,6 +186,7 @@ class UserAccessRepository(
         var docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$cleanEmail"
         return try {
             requireUserId()
+            val firestore = requireFirestore()
             require(cleanEmail.isNotBlank() && cleanEmail.length <= 254) {
                 "Correo electrónico inválido."
             }
@@ -185,7 +198,7 @@ class UserAccessRepository(
             }
             val cleanNotes = notes.trim().take(300)
 
-            val docRef = db.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
+            val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(cleanEmail)
             docPath = docRef.path
 
@@ -229,8 +242,9 @@ class UserAccessRepository(
         var docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$cleanEmail"
         return try {
             requireUserId()
+            val firestore = requireFirestore()
             require(cleanEmail.isNotBlank()) { "El correo no puede estar vacío." }
-            val docRef = db.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
+            val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(cleanEmail)
             docPath = docRef.path
             docRef.delete().await()
@@ -244,6 +258,30 @@ class UserAccessRepository(
     }
 
     companion object {
+        fun safeCreateFirestore(context: Context): FirebaseFirestore? {
+            if (!GpsAnthiApp.ensureFirebaseInitializedSafely(context)) {
+                return null
+            }
+            return runCatching {
+                val appCtx = context.applicationContext ?: context
+                val databaseId = runCatching {
+                    appCtx.getString(R.string.firestore_database_id).trim()
+                }.getOrDefault("")
+                if (databaseId.isNotEmpty()) {
+                    FirebaseFirestore.getInstance(databaseId)
+                } else {
+                    FirebaseFirestore.getInstance()
+                }
+            }.getOrNull()
+        }
+
+        private fun safeResolveAuth(context: Context): FirebaseAuth? {
+            if (!GpsAnthiApp.ensureFirebaseInitializedSafely(context)) {
+                return null
+            }
+            return runCatching { Firebase.auth }.getOrNull()
+        }
+
         fun evaluateRecord(
             rawEmail: String,
             record: UserAccessRecord?,

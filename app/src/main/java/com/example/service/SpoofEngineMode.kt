@@ -38,18 +38,20 @@ enum class SpoofEngineMode(
         fun fromName(name: String?): SpoofEngineMode =
             entries.firstOrNull { it.name == name } ?: LSPOSED_NO_SU
 
-        fun loadSaved(context: Context): SpoofEngineMode {
-            val prefs = context.applicationContext
-                .getSharedPreferences(ENGINE_PREFS_NAME, Context.MODE_PRIVATE)
-            return fromName(prefs.getString(KEY_ENGINE_MODE, LSPOSED_NO_SU.name))
-        }
+        fun loadSaved(context: Context): SpoofEngineMode = runCatching {
+            val appCtx = context.applicationContext ?: context
+            val prefs = appCtx.getSharedPreferences(ENGINE_PREFS_NAME, Context.MODE_PRIVATE)
+            fromName(prefs.getString(KEY_ENGINE_MODE, LSPOSED_NO_SU.name))
+        }.getOrDefault(LSPOSED_NO_SU)
 
         fun save(context: Context, mode: SpoofEngineMode) {
-            context.applicationContext
-                .getSharedPreferences(ENGINE_PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_ENGINE_MODE, mode.name)
-                .apply()
+            runCatching {
+                val appCtx = context.applicationContext ?: context
+                appCtx.getSharedPreferences(ENGINE_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_ENGINE_MODE, mode.name)
+                    .apply()
+            }
         }
 
         fun openDeveloperOptions(context: Context): Boolean {

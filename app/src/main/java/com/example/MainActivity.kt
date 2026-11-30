@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -32,6 +31,9 @@ import com.example.access.AccessSessionState
 import com.example.access.UserAccessRepository
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
+import com.example.auth.resolveDefaultWebClientId
+import com.example.auth.safeCreateCredentialManager
+import com.example.auth.safeGetFirebaseAuth
 import com.example.auth.signOutFromGoogle
 import com.example.service.LocationSpooferService
 import com.example.ui.screens.AccessGateScreen
@@ -42,15 +44,13 @@ import com.example.ui.theme.GpsSetterTheme
 import com.example.ui.viewmodel.AccessViewModel
 import com.example.ui.viewmodel.GpsAnthiViewModel
 import com.example.xposed.XposedStateBridge
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
 
         setContent {
             GpsSetterTheme {
@@ -64,16 +64,35 @@ class MainActivity : ComponentActivity() {
 private fun GpsAnthiRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { safeCreateCredentialManager(context) }
+    val auth = remember(context) { safeGetFirebaseAuth(context) }
+    val hasWebClientId = remember(context) { resolveDefaultWebClientId(context).isNotBlank() }
 
-    val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val authFlow = remember(auth) {
+        auth?.authStateFlow() ?: flowOf(null)
+    }
+    val currentUser by authFlow.collectAsStateWithLifecycle(
+        initialValue = runCatching { auth?.currentUser }.getOrNull()
+    )
 
     var autoSignInAttempted by remember { mutableStateOf(false) }
     var isAutoSigningIn by remember { mutableStateOf(false) }
-    var authErrorMessage by remember { mutableStateOf<String?>(null) }
+    var authErrorMessage by remember(auth, hasWebClientId) {
+        mutableStateOf(
+            when {
+                auth == null -> GpsAnthiApp.firebaseInitError
+                    ?: "Firebase no está configurado en esta compilación (falta google-services.json)."
+                !hasWebClientId -> "Falta configurar default_web_client_id en google-services.json para iniciar sesión con Google."
+                else -> null
+            }
+        )
+    }
 
-    LaunchedEffect(currentUser) {
+    LaunchedEffect(currentUser, auth, hasWebClientId) {
+        if (auth == null || !hasWebClientId) {
+            isAutoSigningIn = false
+            return@LaunchedEffect
+        }
         if (currentUser == null && !autoSignInAttempted) {
             autoSignInAttempted = true
             isAutoSigningIn = true
@@ -113,13 +132,16 @@ private fun GpsAnthiRoot() {
                 uid = uid,
                 email = email,
                 onSignOut = {
-                    val appContext = context.applicationContext
-                    if (LocationSpooferService.serviceState.value.isRunning) {
-                        LocationSpooferService.stop(appContext)
+                    val appContext = context.applicationContext ?: context
+                    runCatching {
+                        if (LocationSpooferService.serviceState.value.isRunning) {
+                            LocationSpooferService.stop(appContext)
+                        }
+                        XposedStateBridge.clearState(appContext)
                     }
-                    XposedStateBridge.clearState(appContext)
                     autoSignInAttempted = true
                     signOutFromGoogle(
+                        context = appContext,
                         credentialManager = credentialManager,
                         scope = scope
                     )
@@ -143,17 +165,17 @@ private fun AuthenticatedGpsAnthiSession(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 AccessViewModel(
-                    repository = UserAccessRepository(db),
+                    repository = UserAccessRepository(app),
                     userEmail = email,
                     userUid = uid,
                     onStopSpoofing = {
-                        if (LocationSpooferService.serviceState.value.isRunning) {
-                            LocationSpooferService.stop(app)
+                        runCatching {
+                            if (LocationSpooferService.serviceState.value.isRunning) {
+                                LocationSpooferService.stop(app)
+                            }
+                            XposedStateBridge.clearState(app)
                         }
-                        XposedStateBridge.clearState(app)
                     }
                 )
             }
@@ -184,7 +206,9 @@ private fun AuthenticatedGpsAnthiSession(
                 ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
             }
             if (missing.isNotEmpty()) {
-                locationPermissionLauncher.launch(missing.toTypedArray())
+                runCatching {
+                    locationPermissionLauncher.launch(missing.toTypedArray())
+                }
             }
             gpsViewModel.refreshXposedStatus()
         }
