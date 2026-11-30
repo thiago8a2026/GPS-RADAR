@@ -1,5 +1,6 @@
 package com.example.auth
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -9,7 +10,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -29,6 +29,8 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
+private const val WEB_CLIENT_ID_RESOURCE_NAME = "default_web_client_id"
+private const val FALLBACK_WEB_CLIENT_ID_RESOURCE_NAME = "fallback_web_client_id"
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -44,6 +46,41 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/**
+ * Resuelve `default_web_client_id` en tiempo de ejecución para que el proyecto compile
+ * incluso cuando `google-services.json` aún no ha generado el recurso en build.
+ */
+@SuppressLint("DiscouragedApi")
+internal fun resolveDefaultWebClientId(context: Context): String {
+    val appContext = context.applicationContext ?: context
+    val resources = appContext.resources
+    val packageName = appContext.packageName
+
+    val candidates = listOf(
+        WEB_CLIENT_ID_RESOURCE_NAME,
+        FALLBACK_WEB_CLIENT_ID_RESOURCE_NAME
+    )
+
+    for (resName in candidates) {
+        val resId = try {
+            resources.getIdentifier(resName, "string", packageName)
+        } catch (_: Exception) {
+            0
+        }
+        if (resId != 0) {
+            val value = try {
+                resources.getString(resId).trim()
+            } catch (_: Exception) {
+                ""
+            }
+            if (value.isNotEmpty()) {
+                return value
+            }
+        }
+    }
+    return ""
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -55,12 +92,7 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId.isBlank()) {
         onUnauthenticated()
         return
@@ -101,14 +133,11 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Configuración de Google Sign-In faltante: default_web_client_id no encontrado.")
-        return
-    }
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId.isBlank()) {
-        onAuthError("Configuración de Google Sign-In vacía en google-services.json.")
+        onAuthError(
+            "Configuración de Google Sign-In faltante: agrega google-services.json o el recurso default_web_client_id."
+        )
         return
     }
 
