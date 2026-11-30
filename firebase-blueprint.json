@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Suscripción y estado de acceso de un cliente de GPS ANTHI indexado por correo electrónico normalizado.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Correo electrónico normalizado en minúsculas; coincide con el ID del documento."
+        },
+        "uid": {
+          "type": "string",
+          "description": "UID de Firebase Auth del usuario autenticado con Google (opcional si lo pre-registra un administrador)."
+        },
+        "estado": {
+          "type": "string",
+          "enum": [
+            "activo",
+            "pendiente",
+            "vencido"
+          ],
+          "description": "Estado de suscripción del usuario en GPS ANTHI."
+        },
+        "fechaVencimiento": {
+          "type": "string",
+          "description": "Fecha de vencimiento de la suscripción en formato ISO YYYY-MM-DD (opcional)."
+        },
+        "notas": {
+          "type": "string",
+          "description": "Notas administrativas sobre comprobantes o renovaciones Nequi (opcional)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de creación asignada por el servidor mediante FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de última actualización asignada por el servidor mediante FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "email",
+        "estado",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/usuarios/{emailId}": {
+      "schema": {
+        "$ref": "#/entities/Usuario"
+      },
+      "description": "Colección principal de clientes para validar estado de pago Nequi (activo, pendiente, vencido) y fecha de vencimiento por correo."
+    }
+  }
+}

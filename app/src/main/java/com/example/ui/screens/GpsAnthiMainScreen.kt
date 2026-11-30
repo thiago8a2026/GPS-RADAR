@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MyLocation
@@ -89,6 +91,11 @@ import java.util.Locale
 @Composable
 fun GpsAnthiMainScreen(
     uiState: GpsAnthiUiState,
+    userEmail: String = "",
+    isAdmin: Boolean = false,
+    subscriptionExpiry: String? = null,
+    onOpenAdminPanel: () -> Unit = {},
+    onSignOutClicked: () -> Unit = {},
     onRefreshXposedClicked: () -> Unit,
     onControlModeChanged: (ControlTabMode) -> Unit,
     onCoverageRadiusSelected: (CoverageRadiusOption) -> Unit,
@@ -130,13 +137,18 @@ fun GpsAnthiMainScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Barra superior flotante: GPS ANTHI + Estado LSPosed/Xposed + Botón Verificar
+        // 2. Barra superior flotante: GPS ANTHI + Cuenta/Admin + Estado LSPosed/Xposed
         TopStatusCard(
             xposedLabel = uiState.xposedStatus.frameworkLabel,
             isXposedActive = uiState.xposedStatus.isModuleActive,
             isWorldReadableReady = uiState.xposedStatus.isWorldReadableSupported,
             alignmentSummary = uiState.gpsAlignment?.summary,
             isAligned = uiState.gpsAlignment?.isFullyAligned == true,
+            userEmail = userEmail,
+            isAdmin = isAdmin,
+            subscriptionExpiry = subscriptionExpiry,
+            onOpenAdminPanel = onOpenAdminPanel,
+            onSignOutClicked = onSignOutClicked,
             onRefreshXposedClicked = onRefreshXposedClicked,
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -202,6 +214,11 @@ private fun TopStatusCard(
     isWorldReadableReady: Boolean,
     alignmentSummary: String?,
     isAligned: Boolean,
+    userEmail: String,
+    isAdmin: Boolean,
+    subscriptionExpiry: String?,
+    onOpenAdminPanel: () -> Unit,
+    onSignOutClicked: () -> Unit,
     onRefreshXposedClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -221,21 +238,44 @@ private fun TopStatusCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "GPS ANTHI",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = CyberCyan,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "GPS ANTHI",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CyberCyan,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (isAdmin) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = ActiveGreen.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, ActiveGreen.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = "ADMIN",
+                                    color = ActiveGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("badge_admin_role")
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -258,12 +298,36 @@ private fun TopStatusCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+
+                if (isAdmin) {
+                    FilledTonalButton(
+                        onClick = onOpenAdminPanel,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = ActiveGreen.copy(alpha = 0.18f),
+                            contentColor = ActiveGreen
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_open_admin_panel")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AdminPanelSettings,
+                            contentDescription = "Abrir panel de usuarios",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = "Admin", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
 
                 FilledTonalButton(
                     onClick = onRefreshXposedClicked,
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = CardSurface,
                         contentColor = CyberCyan
@@ -277,13 +341,50 @@ private fun TopStatusCard(
                         contentDescription = "Actualizar estado del módulo LSPosed",
                         modifier = Modifier.size(16.dp)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = "LSPosed", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+
+                if (userEmail.isNotBlank()) {
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "LSPosed", fontWeight = FontWeight.Bold)
+                    FilledTonalIconButton(
+                        onClick = onSignOutClicked,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = CardSurface,
+                            contentColor = TextSecondary
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("btn_sign_out_access")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                            contentDescription = "Cambiar cuenta",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            if (alignmentSummary != null) {
+            if (userEmail.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
+                val accountLine = when {
+                    isAdmin -> "Acceso Todopoderoso: $userEmail"
+                    !subscriptionExpiry.isNullOrBlank() -> "Activo: $userEmail • Vence: $subscriptionExpiry"
+                    else -> "Activo: $userEmail"
+                }
+                Text(
+                    text = accountLine,
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("tv_active_account_line")
+                )
+            }
+
+            if (alignmentSummary != null) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = alignmentSummary,
                     fontSize = 11.sp,

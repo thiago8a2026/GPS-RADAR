@@ -1,4 +1,26 @@
 <resources>
     <string name="app_name">GPS ANTHI</string>
     <string name="xposed_description">Módulo LSPosed/Xposed nativo de GPS ANTHI para simulación GPS sin Mock Locations y modo fantasma anti-detección.</string>
+
+    <string name="access_login_title">Acceso rápido a GPS ANTHI</string>
+    <string name="access_login_subtitle">Inicia sesión con tu cuenta de Google en un toque para validar tu acceso autorizado o suscripción mensual.</string>
+    <string name="access_google_button">Continuar con Google</string>
+    <string name="access_google_signing_in">Conectando con Google…</string>
+    <string name="access_checking_label">Consultando estado en Firestore…</string>
+
+    <string name="paywall_title_pending">Validación de suscripción pendiente</string>
+    <string name="paywall_title_expired">Suscripción mensual vencida</string>
+    <string name="paywall_subtitle">Realiza el pago por Nequi y envía tu comprobante junto con tu correo de Google para activar el acceso.</string>
+    <string name="paywall_nequi_holder_label">Titular Nequi</string>
+    <string name="paywall_nequi_number_label">Número Nequi</string>
+    <string name="paywall_copy_nequi_button">Copiar número</string>
+    <string name="paywall_copied_nequi_feedback">Número Nequi 3209217138 copiado al portapapeles</string>
+    <string name="paywall_plan_label">Valor del plan</string>
+    <string name="paywall_whatsapp_button">Enviar comprobante por WhatsApp</string>
+    <string name="paywall_recheck_button">Ya pagué / Verificar acceso</string>
+    <string name="paywall_switch_email_button">Cerrar / Cambiar cuenta</string>
+
+    <string name="admin_panel_title">Panel Administrador</string>
+    <string name="admin_badge_label">ADMIN</string>
+    <string name="admin_refresh_button">Actualizar</string>
 </resources>

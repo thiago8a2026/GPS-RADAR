@@ -1,0 +1,26 @@
+{
+  "planValue": "$25.000 COP / mes",
+  "whatsappNumber": "573209217138",
+  "nequiNumber": "3209217138",
+  "nequiHolder": "ANDREZ LESMES",
+  "users": [
+    {
+      "email": "cliente.activo@ejemplo.com",
+      "status": "activo",
+      "expiresAt": "2027-12-31",
+      "notes": "Ejemplo de cliente con suscripción mensual al día"
+    },
+    {
+      "email": "cliente.pendiente@ejemplo.com",
+      "status": "pendiente",
+      "expiresAt": "2026-12-31",
+      "notes": "Ejemplo de cliente pendiente de validación de pago Nequi"
+    },
+    {
+      "email": "cliente.vencido@ejemplo.com",
+      "status": "vencido",
+      "expiresAt": "2026-10-31",
+      "notes": "Ejemplo de cliente con mensualidad vencida"
+    }
+  ]
+}
