@@ -3,7 +3,6 @@ package com.example.navigation
 import android.util.Log
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -40,7 +39,7 @@ data class OsrmGeometry(
 
 /**
  * Servicio de enrutamiento sobre vías reales de OpenStreetMap usando OSRM.
- * Incluye respaldo automático seguro si el dispositivo está sin red o el servidor falla.
+ * Usa adaptadores Moshi generados por KSP (@JsonClass) sin depender de kotlin-reflect.
  */
 object OsrmRoutingService {
 
@@ -52,9 +51,7 @@ object OsrmRoutingService {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private val moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi = Moshi.Builder().build()
 
     private val responseAdapter = moshi.adapter(OsrmRouteResponse::class.java)
 

@@ -12,7 +12,7 @@ data class LatLngPoint(val latitude: Double, val longitude: Double)
 enum class RouteTraversalMode(val label: String) {
     ONE_WAY("Solo ida"),
     ROUND_TRIP("Ida y vuelta"),
-    LOOP("Bucle")
+    LOOP("Bucle continuo")
 }
 
 data class RouteStepState(
@@ -64,6 +64,24 @@ object SimulationEngine {
     }
 
     /**
+     * Agrega un punto trazado manualmente con el dedo solo si supera [minDistanceMeters]
+     * respecto al último vértice (evita exceso de puntos duplicados al arrastrar el dedo).
+     */
+    fun appendDrawnPointIfSignificant(
+        points: List<LatLngPoint>,
+        candidate: LatLngPoint,
+        minDistanceMeters: Double = 10.0
+    ): List<LatLngPoint> {
+        val last = points.lastOrNull() ?: return listOf(candidate)
+        val distance = calculateDistanceMeters(last, candidate)
+        return if (distance >= minDistanceMeters) {
+            points + candidate
+        } else {
+            points
+        }
+    }
+
+    /**
      * Calcula el rumbo (bearing) en grados [0..360) desde un punto hacia otro.
      */
     fun calculateBearingDegrees(from: LatLngPoint, to: LatLngPoint): Float {
@@ -111,8 +129,8 @@ object SimulationEngine {
     }
 
     /**
-     * Avanza a lo largo de la polilínea vial a velocidad constante (stepMeters por tick),
-     * respetando los giros de cada calle y el modo de recorrido (ida, ida/vuelta o bucle).
+     * Avanza a lo largo de la polilínea (vial o dibujada a mano) a velocidad constante
+     * (stepMeters por tick), respetando giros y modos: Solo ida, Ida y vuelta o Bucle continuo.
      */
     fun advanceAlongPolyline(
         points: List<LatLngPoint>,
@@ -133,7 +151,7 @@ object SimulationEngine {
         val effectivePoints = if (isReversing) points.asReversed() else points
         var segIdx = currentSegmentIndex.coerceIn(0, effectivePoints.lastIndex - 1)
         var remainingAdvance = distanceIntoSegmentMeters.coerceAtLeast(0.0) + stepMeters.coerceAtLeast(0.0)
-        var reversing = isReversing
+        val reversing = isReversing
 
         while (segIdx < effectivePoints.lastIndex) {
             val segStart = effectivePoints[segIdx]
@@ -175,12 +193,15 @@ object SimulationEngine {
             RouteTraversalMode.ROUND_TRIP -> {
                 val nextReversing = !reversing
                 val nextList = if (nextReversing) points.asReversed() else points
+                val firstSegLen = calculateDistanceMeters(nextList[0], nextList[1]).coerceAtLeast(0.5)
+                val carryover = remainingAdvance.coerceIn(0.0, firstSegLen * 0.5)
+                val pos = interpolate(nextList[0], nextList[1], carryover / firstSegLen)
                 val bearing = calculateBearingDegrees(nextList[0], nextList[1])
                 RouteStepState(
-                    position = nextList[0],
+                    position = pos,
                     bearingDegrees = bearing,
                     segmentIndex = 0,
-                    distanceIntoSegmentMeters = 0.0,
+                    distanceIntoSegmentMeters = carryover,
                     isReversing = nextReversing,
                     finishedOneWay = false
                 )

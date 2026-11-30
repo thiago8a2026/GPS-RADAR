@@ -1,8 +1,8 @@
 package com.example.ui.components
 
-import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -17,9 +17,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.BuildConfig
+import com.example.GpsAnthiApp
 import com.example.navigation.LatLngPoint
-import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
@@ -30,20 +29,9 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
-import java.io.File
-
-private fun ensureOsmdroidConfigured(context: Context) {
-    val config = Configuration.getInstance()
-    config.userAgentValue = BuildConfig.APPLICATION_ID
-    val baseDir = File(context.cacheDir, "osmdroid")
-    if (!baseDir.exists()) baseDir.mkdirs()
-    val tileDir = File(baseDir, "tiles")
-    if (!tileDir.exists()) tileDir.mkdirs()
-    config.osmdroidBasePath = baseDir
-    config.osmdroidTileCache = tileDir
-}
 
 @Composable
 fun OsmMapView(
@@ -56,7 +44,11 @@ fun OsmMapView(
     zoomLevel: Double,
     recenterNonce: Int,
     isSimulating: Boolean,
+    isDrawingRoute: Boolean,
     onPinMoved: (LatLngPoint, Boolean) -> Unit,
+    onDrawStrokeStart: (LatLngPoint) -> Unit,
+    onDrawStrokeMove: (LatLngPoint) -> Unit,
+    onDrawStrokeEnd: () -> Unit,
     onZoomChanged: (Double) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -64,14 +56,19 @@ fun OsmMapView(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val currentOnPinMoved by rememberUpdatedState(onPinMoved)
+    val currentOnDrawStart by rememberUpdatedState(onDrawStrokeStart)
+    val currentOnDrawMove by rememberUpdatedState(onDrawStrokeMove)
+    val currentOnDrawEnd by rememberUpdatedState(onDrawStrokeEnd)
     val currentOnZoomChanged by rememberUpdatedState(onZoomChanged)
+    val currentIsDrawing by rememberUpdatedState(isDrawingRoute)
 
     var lastHandledRecenterNonce by remember { mutableIntStateOf(recenterNonce) }
     var lastHandledZoom by remember { mutableIntStateOf((zoomLevel * 10).toInt()) }
     var lastDrawnCircleKey by remember { mutableIntStateOf(0) }
+    var lastRouteSignature by remember { mutableIntStateOf(0) }
 
     val mapView = remember {
-        ensureOsmdroidConfigured(context.applicationContext)
+        GpsAnthiApp.ensureOsmdroidConfigured(context.applicationContext)
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
@@ -147,9 +144,30 @@ fun OsmMapView(
         }
     }
 
+    // Overlay superior para dibujar rutas a mano alzada con el dedo bloqueando desplazamiento/zoom
+    val freehandDrawOverlay = remember(mapView) {
+        object : Overlay() {
+            override fun onTouchEvent(event: MotionEvent, mapView: MapView): Boolean {
+                if (!currentIsDrawing) return false
+
+                mapView.parent?.requestDisallowInterceptTouchEvent(true)
+                val projected = mapView.projection.fromPixels(event.x.toInt(), event.y.toInt())
+                val point = LatLngPoint(projected.latitude, projected.longitude)
+
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> currentOnDrawStart(point)
+                    MotionEvent.ACTION_MOVE -> currentOnDrawMove(point)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> currentOnDrawEnd()
+                }
+                return true
+            }
+        }
+    }
+
     DisposableEffect(mapView) {
         val eventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                if (currentIsDrawing) return true
                 p?.let {
                     currentOnPinMoved(LatLngPoint(it.latitude, it.longitude), false)
                 }
@@ -157,6 +175,7 @@ fun OsmMapView(
             }
 
             override fun longPressHelper(p: GeoPoint?): Boolean {
+                if (currentIsDrawing) return true
                 p?.let {
                     currentOnPinMoved(LatLngPoint(it.latitude, it.longitude), true)
                 }
@@ -196,6 +215,9 @@ fun OsmMapView(
         if (!mapView.overlays.contains(marker)) {
             mapView.overlays.add(marker)
         }
+        if (!mapView.overlays.contains(freehandDrawOverlay)) {
+            mapView.overlays.add(freehandDrawOverlay)
+        }
         mapView.addMapListener(mapListener)
 
         val observer = LifecycleEventObserver { _, event ->
@@ -210,6 +232,8 @@ fun OsmMapView(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.removeMapListener(mapListener)
+            runCatching { mapView.tileProvider.clearTileCache() }
+            mapView.overlays.clear()
             mapView.onDetach()
         }
     }
@@ -218,6 +242,9 @@ fun OsmMapView(
         factory = { mapView },
         modifier = modifier.testTag("osm_map_view"),
         update = { view ->
+            view.setMultiTouchControls(!isDrawingRoute)
+            marker.isDraggable = !isDrawingRoute
+
             // 1. Círculo de Radio de Cobertura (osmdroid Polygon)
             if (coverageCenter != null && coverageRadiusMeters > 0) {
                 val centerGeo = GeoPoint(coverageCenter.latitude, coverageCenter.longitude)
@@ -253,13 +280,17 @@ fun OsmMapView(
                 coverageCenterMarker.isEnabled = false
             }
 
-            // 2. Polilínea de ruta vial
-            if (routePoints.size >= 2) {
-                routePolyline.isVisible = true
-                routePolyline.setPoints(routePoints.map { GeoPoint(it.latitude, it.longitude) })
-            } else {
-                routePolyline.isVisible = false
-                routePolyline.setPoints(emptyList())
+            // 2. Polilínea de ruta (vial OSRM o dibujada a mano con el dedo)
+            val routeSig = routePoints.hashCode()
+            if (routeSig != lastRouteSignature) {
+                lastRouteSignature = routeSig
+                if (routePoints.size >= 2) {
+                    routePolyline.isVisible = true
+                    routePolyline.setPoints(routePoints.map { GeoPoint(it.latitude, it.longitude) })
+                } else {
+                    routePolyline.isVisible = false
+                    routePolyline.setPoints(emptyList())
+                }
             }
 
             // 3. Marcadores A / B
@@ -284,10 +315,10 @@ fun OsmMapView(
             ) {
                 marker.position = geoPoint
             }
-            marker.snippet = if (isSimulating) {
-                "Simulando ubicación activa"
-            } else {
-                "Toca el mapa o arrastra el pin"
+            marker.snippet = when {
+                isDrawingRoute -> "Desliza tu dedo para dibujar la ruta"
+                isSimulating -> "Simulando ubicación activa"
+                else -> "Toca el mapa o arrastra el pin"
             }
 
             val targetZoomInt = (zoomLevel * 10).toInt()
