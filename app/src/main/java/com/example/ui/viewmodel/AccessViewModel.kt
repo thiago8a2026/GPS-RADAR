@@ -79,6 +79,16 @@ class AccessViewModel(
     private val _uiState = MutableStateFlow(resolveInitialUiState())
     val uiState: StateFlow<AccessUiState> = _uiState.asStateFlow()
 
+    init {
+        val currentSession = _uiState.value.session
+        if (currentSession is AccessSessionState.ClientAuthorized &&
+            currentSession.accessCode.isNotBlank() &&
+            repository.isCodeCloudLookupAvailable()
+        ) {
+            verifyCodeStatusWithCloudInBackground(currentSession.accessCode)
+        }
+    }
+
     val adminUsersState: StateFlow<AdminUsersUiState> = combine(
         localIssuedEntries,
         repository.observeAllUsers()
@@ -139,9 +149,21 @@ class AccessViewModel(
             )
         }
 
-        // Revalidar localmente cualquier código cliente guardado al abrir la app
         val parsed = AccessCodeCodec.parseAndValidate(saved.accessCode, todayIso)
         if (parsed is ParsedAccessCode.Client) {
+            if (saved.status == SubscriptionAccessStatus.REVOCADO) {
+                onStopSpoofing()
+                return AccessUiState(
+                    currentEmail = parsed.canonicalCode,
+                    session = AccessSessionState.ClientBlocked(
+                        email = parsed.canonicalCode,
+                        status = SubscriptionAccessStatus.REVOCADO,
+                        expiresAt = parsed.expiresAtIso,
+                        accessCode = parsed.canonicalCode,
+                        errorMessage = "Este código fue revocado por el administrador. Solicita uno nuevo por Nequi o en la web."
+                    )
+                )
+            }
             return if (!parsed.isExpired && saved.status == SubscriptionAccessStatus.ACTIVO) {
                 AccessUiState(
                     currentEmail = parsed.canonicalCode,
@@ -161,20 +183,22 @@ class AccessViewModel(
                         status = SubscriptionAccessStatus.VENCIDO,
                         expiresAt = parsed.expiresAtIso,
                         accessCode = parsed.canonicalCode,
-                        errorMessage = "Tu código venció el ${parsed.expiresAtIso}. Renueva por Nequi o ingresa un nuevo código."
+                        errorMessage = parsed.expiresAtIso?.let { exp ->
+                            "Tu código venció el $exp. Renueva por Nequi o ingresa un nuevo código."
+                        } ?: "Tu código ya no está activo."
                     )
                 )
             }
         }
 
-        val effectiveStatus = if (saved.status == SubscriptionAccessStatus.ACTIVO &&
-            !AccessDateHelper.isExpiredDate(saved.expiresAt, todayIso)
-        ) {
-            SubscriptionAccessStatus.ACTIVO
-        } else if (AccessDateHelper.isExpiredDate(saved.expiresAt, todayIso)) {
-            SubscriptionAccessStatus.VENCIDO
-        } else {
-            saved.status
+        val effectiveStatus = when {
+            saved.status == SubscriptionAccessStatus.REVOCADO -> SubscriptionAccessStatus.REVOCADO
+            saved.status == SubscriptionAccessStatus.ACTIVO &&
+                !AccessDateHelper.isExpiredDate(saved.expiresAt, todayIso) ->
+                SubscriptionAccessStatus.ACTIVO
+            AccessDateHelper.isExpiredDate(saved.expiresAt, todayIso) ->
+                SubscriptionAccessStatus.VENCIDO
+            else -> saved.status
         }
 
         return if (effectiveStatus == SubscriptionAccessStatus.ACTIVO) {
@@ -264,9 +288,12 @@ class AccessViewModel(
                                 status = SubscriptionAccessStatus.VENCIDO,
                                 expiresAt = parsed.expiresAtIso,
                                 accessCode = parsed.canonicalCode,
-                                errorMessage = "Este código venció el ${parsed.expiresAtIso}. Realiza el pago Nequi o ingresa un nuevo código."
+                                errorMessage = parsed.expiresAtIso?.let { exp ->
+                                    "Este código venció el $exp. Realiza el pago Nequi o ingresa un nuevo código."
+                                } ?: "Este código ya no está activo."
                             ),
-                            codeErrorMessage = "Código vencido (${parsed.expiresAtIso}).",
+                            codeErrorMessage = parsed.expiresAtIso?.let { exp -> "Código vencido ($exp)." }
+                                ?: "Código vencido.",
                             isActivatingCode = false,
                             isRefreshingAccess = false
                         )
@@ -295,11 +322,14 @@ class AccessViewModel(
                             isRefreshingAccess = false
                         )
                     }
+
+                    if (repository.isCodeCloudLookupAvailable()) {
+                        verifyCodeStatusWithCloudInBackground(parsed.canonicalCode)
+                    }
                 }
             }
 
             ParsedAccessCode.Unrecognized -> {
-                // Buscar también en el registro local emitido o en Firestore si está disponible
                 val normalized = AccessConfig.normalizeCode(rawInput)
                 val localMatch = localIssuedEntries.value.firstOrNull {
                     it.accessCode.equals(normalized, ignoreCase = true) ||
@@ -335,7 +365,7 @@ class AccessViewModel(
                     }
                 }
 
-                if (repository.isCloudSyncAvailable()) {
+                if (repository.isCodeCloudLookupAvailable() || repository.isCloudSyncAvailable()) {
                     verifyCodeWithCloudFallback(rawInput, todayIso)
                 } else {
                     _uiState.update {
@@ -349,15 +379,84 @@ class AccessViewModel(
         }
     }
 
-    private fun verifyCodeWithCloudFallback(rawInput: String, todayIso: String) {
+    /**
+     * Verifica silenciosamente en Firestore (`codigos/{codeId}`) si un código determinístico
+     * fue revocado o vencido desde el panel web. Si no existe o no hay red, mantiene el acceso local.
+     */
+    private fun verifyCodeStatusWithCloudInBackground(canonicalCode: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isActivatingCode = true, codeErrorMessage = null) }
-            val result = repository.fetchClientRecordByIdentifier(
-                rawIdentifier = rawInput,
+            val todayIso = todayIsoProvider()
+            val cloudResult = repository.fetchCodeRecordFromCloud(
+                rawCode = canonicalCode,
                 forceServerRefresh = true,
                 todayIso = todayIso
             )
-            result.fold(
+            cloudResult.onSuccess { evaluated ->
+                if (evaluated is AccessSessionState.ClientBlocked) {
+                    onStopSpoofing()
+                    localStore.saveActivation(
+                        SavedActivation(
+                            accessCode = canonicalCode,
+                            displayIdentifier = canonicalCode,
+                            role = AccessRole.CLIENT,
+                            status = evaluated.status,
+                            expiresAt = evaluated.expiresAt
+                        )
+                    )
+                    _uiState.update { state ->
+                        val activeCode = (state.session as? AccessSessionState.ClientAuthorized)?.accessCode
+                        if (activeCode.equals(canonicalCode, ignoreCase = true)) {
+                            state.copy(
+                                currentEmail = evaluated.email,
+                                session = evaluated,
+                                isRefreshingAccess = false
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                } else if (evaluated is AccessSessionState.ClientAuthorized) {
+                    localStore.saveActivation(
+                        SavedActivation(
+                            accessCode = canonicalCode,
+                            displayIdentifier = canonicalCode,
+                            role = AccessRole.CLIENT,
+                            status = SubscriptionAccessStatus.ACTIVO,
+                            expiresAt = evaluated.expiresAt
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun verifyCodeWithCloudFallback(rawInput: String, todayIso: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActivatingCode = true, codeErrorMessage = null) }
+
+            val cloudCodeResult = if (repository.isCodeCloudLookupAvailable()) {
+                repository.fetchCodeRecordFromCloud(
+                    rawCode = rawInput,
+                    forceServerRefresh = true,
+                    todayIso = todayIso
+                )
+            } else {
+                Result.failure(IllegalStateException("Firestore no disponible"))
+            }
+
+            val finalResult = if (cloudCodeResult.isSuccess) {
+                cloudCodeResult
+            } else if (repository.isCloudSyncAvailable()) {
+                repository.fetchClientRecordByIdentifier(
+                    rawIdentifier = rawInput,
+                    forceServerRefresh = true,
+                    todayIso = todayIso
+                )
+            } else {
+                cloudCodeResult
+            }
+
+            finalResult.fold(
                 onSuccess = { evaluated ->
                     when (evaluated) {
                         is AccessSessionState.AdminAuthorized -> {
@@ -409,6 +508,7 @@ class AccessViewModel(
                             session = evaluated,
                             accessCodeInput = "",
                             isActivatingCode = false,
+                            isRefreshingAccess = false,
                             codeErrorMessage = null
                         )
                     }
@@ -417,6 +517,7 @@ class AccessViewModel(
                     _uiState.update {
                         it.copy(
                             isActivatingCode = false,
+                            isRefreshingAccess = false,
                             codeErrorMessage = "Código de acceso inválido o no encontrado. Solicita acceso por Nequi o en la web."
                         )
                     }
@@ -439,22 +540,86 @@ class AccessViewModel(
 
         val todayIso = todayIsoProvider()
         val parsed = AccessCodeCodec.parseAndValidate(saved.accessCode, todayIso)
-        when (parsed) {
-            is ParsedAccessCode.MasterAdmin -> {
-                _uiState.update {
-                    it.copy(
-                        currentEmail = parsed.adminEmail,
-                        session = AccessSessionState.AdminAuthorized(
-                            email = parsed.adminEmail,
-                            accessCode = parsed.canonicalCode
-                        ),
-                        isRefreshingAccess = false
-                    )
-                }
+        if (parsed is ParsedAccessCode.MasterAdmin) {
+            _uiState.update {
+                it.copy(
+                    currentEmail = parsed.adminEmail,
+                    session = AccessSessionState.AdminAuthorized(
+                        email = parsed.adminEmail,
+                        accessCode = parsed.canonicalCode
+                    ),
+                    isRefreshingAccess = false
+                )
             }
+            return
+        }
 
+        if (repository.isCodeCloudLookupAvailable() && saved.accessCode.isNotBlank()) {
+            viewModelScope.launch {
+                _uiState.update { it.copy(isRefreshingAccess = true) }
+                val cloudResult = repository.fetchCodeRecordFromCloud(
+                    rawCode = saved.accessCode,
+                    forceServerRefresh = true,
+                    todayIso = todayIso
+                )
+                cloudResult.fold(
+                    onSuccess = { evaluated ->
+                        when (evaluated) {
+                            is AccessSessionState.ClientAuthorized -> {
+                                localStore.saveActivation(
+                                    saved.copy(
+                                        status = SubscriptionAccessStatus.ACTIVO,
+                                        expiresAt = evaluated.expiresAt
+                                    )
+                                )
+                                _uiState.update {
+                                    it.copy(
+                                        currentEmail = evaluated.email,
+                                        session = evaluated,
+                                        isRefreshingAccess = false
+                                    )
+                                }
+                            }
+
+                            is AccessSessionState.ClientBlocked -> {
+                                onStopSpoofing()
+                                localStore.saveActivation(
+                                    saved.copy(
+                                        status = evaluated.status,
+                                        expiresAt = evaluated.expiresAt
+                                    )
+                                )
+                                _uiState.update {
+                                    it.copy(
+                                        currentEmail = evaluated.email,
+                                        session = evaluated,
+                                        isRefreshingAccess = false
+                                    )
+                                }
+                            }
+
+                            else -> applyLocalClientRecheck(saved, parsed, todayIso)
+                        }
+                    },
+                    onFailure = {
+                        applyLocalClientRecheck(saved, parsed, todayIso)
+                    }
+                )
+            }
+            return
+        }
+
+        applyLocalClientRecheck(saved, parsed, todayIso)
+    }
+
+    private fun applyLocalClientRecheck(
+        saved: SavedActivation,
+        parsed: ParsedAccessCode,
+        todayIso: String
+    ) {
+        when (parsed) {
             is ParsedAccessCode.Client -> {
-                if (!parsed.isExpired) {
+                if (!parsed.isExpired && saved.status != SubscriptionAccessStatus.REVOCADO) {
                     val updated = saved.copy(
                         status = SubscriptionAccessStatus.ACTIVO,
                         expiresAt = parsed.expiresAtIso
@@ -474,20 +639,33 @@ class AccessViewModel(
                     }
                 } else {
                     onStopSpoofing()
+                    val blockedStatus = if (saved.status == SubscriptionAccessStatus.REVOCADO) {
+                        SubscriptionAccessStatus.REVOCADO
+                    } else {
+                        SubscriptionAccessStatus.VENCIDO
+                    }
                     _uiState.update {
                         it.copy(
                             isRefreshingAccess = false,
                             session = AccessSessionState.ClientBlocked(
                                 email = parsed.canonicalCode,
-                                status = SubscriptionAccessStatus.VENCIDO,
+                                status = blockedStatus,
                                 expiresAt = parsed.expiresAtIso,
                                 accessCode = parsed.canonicalCode,
-                                errorMessage = "Tu código venció el ${parsed.expiresAtIso}. Ingresa un código nuevo tras renovar."
+                                errorMessage = if (blockedStatus == SubscriptionAccessStatus.REVOCADO) {
+                                    "Este código fue revocado por el administrador."
+                                } else {
+                                    parsed.expiresAtIso?.let { exp ->
+                                        "Tu código venció el $exp. Ingresa un código nuevo tras renovar."
+                                    } ?: "Tu código venció. Ingresa un código nuevo."
+                                }
                             )
                         )
                     }
                 }
             }
+
+            is ParsedAccessCode.MasterAdmin -> Unit
 
             ParsedAccessCode.Unrecognized -> {
                 if (repository.isCloudSyncAvailable()) {
@@ -560,9 +738,57 @@ class AccessViewModel(
 
     fun generateQuickClientCode(daysValid: Int) {
         if (!_uiState.value.isAdmin) return
+        if (daysValid <= 0) {
+            generatePermanentClientCodeFromAdmin()
+            return
+        }
         val expiryIso = AccessDateHelper.addDaysIsoDate(daysValid)
         _uiState.update { it.copy(adminNewExpiry = expiryIso, adminNewStatus = SubscriptionAccessStatus.ACTIVO) }
         saveOrUpdateUserFromAdminForm(forceGenerateCode = true)
+    }
+
+    fun generatePermanentClientCodeFromAdmin() {
+        if (!_uiState.value.isAdmin) return
+        val state = _uiState.value
+        val rawLabel = state.adminNewEmail.trim()
+        val generatedCode = AccessCodeCodec.generatePermanentClientCode()
+        val entryLabel = rawLabel.ifEmpty { generatedCode }
+        val entry = IssuedAccessEntry(
+            id = entryLabel.lowercase(),
+            label = entryLabel,
+            accessCode = generatedCode,
+            status = SubscriptionAccessStatus.ACTIVO,
+            expiresAt = null,
+            notes = "Permanente • Generado por Admin (${state.currentEmail})"
+        )
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingAdminChange = true, adminFeedback = null) }
+            localStore.upsertIssuedEntry(entry)
+            localIssuedEntries.value = localStore.loadIssuedEntries()
+
+            if (repository.isCloudSyncAvailable() && entryLabel.contains("@")) {
+                repository.adminUpsertUser(
+                    rawEmail = entryLabel,
+                    status = SubscriptionAccessStatus.ACTIVO,
+                    expiresAt = null,
+                    notes = entry.notes,
+                    accessCode = generatedCode,
+                    isPermanent = true
+                )
+            }
+
+            _uiState.update {
+                it.copy(
+                    isSavingAdminChange = false,
+                    adminNewEmail = "",
+                    lastGeneratedClientCode = generatedCode,
+                    lastGeneratedClientExpiry = "Permanente",
+                    lastGeneratedClientLabel = entryLabel,
+                    adminFeedback = "Código permanente generado para $entryLabel."
+                )
+            }
+        }
     }
 
     fun saveOrUpdateUserFromAdminForm(forceGenerateCode: Boolean = true) {
@@ -639,14 +865,17 @@ class AccessViewModel(
             val updatedExpiry = when {
                 daysFromToday != null -> AccessDateHelper.addDaysIsoDate(daysFromToday)
                 newStatus == SubscriptionAccessStatus.ACTIVO &&
+                    !user.permanent &&
                     AccessDateHelper.isExpiredDate(user.expiresAt, todayIsoProvider()) ->
                     AccessDateHelper.addDaysIsoDate(30)
                 else -> user.expiresAt
             }
-            val updatedCode = if (newStatus == SubscriptionAccessStatus.ACTIVO && !updatedExpiry.isNullOrBlank()) {
-                AccessCodeCodec.generateClientCode(updatedExpiry)
-            } else {
-                user.accessCode
+            val updatedCode = when {
+                newStatus == SubscriptionAccessStatus.ACTIVO && user.permanent ->
+                    user.accessCode.ifBlank { AccessCodeCodec.generatePermanentClientCode() }
+                newStatus == SubscriptionAccessStatus.ACTIVO && !updatedExpiry.isNullOrBlank() ->
+                    AccessCodeCodec.generateClientCode(updatedExpiry)
+                else -> user.accessCode
             }
 
             val updatedEntry = IssuedAccessEntry(
@@ -666,7 +895,8 @@ class AccessViewModel(
                     status = newStatus,
                     expiresAt = updatedExpiry,
                     notes = updatedEntry.notes,
-                    accessCode = updatedCode
+                    accessCode = updatedCode,
+                    isPermanent = user.permanent
                 )
             }
 
@@ -678,7 +908,7 @@ class AccessViewModel(
                     } else {
                         it.lastGeneratedClientCode
                     },
-                    lastGeneratedClientExpiry = updatedExpiry ?: it.lastGeneratedClientExpiry,
+                    lastGeneratedClientExpiry = updatedExpiry ?: if (user.permanent) "Permanente" else it.lastGeneratedClientExpiry,
                     lastGeneratedClientLabel = updatedEntry.label,
                     adminFeedback = "${updatedEntry.label} -> ${newStatus.displayLabel}" +
                         (updatedExpiry?.let { exp -> " (vence $exp)" } ?: "")

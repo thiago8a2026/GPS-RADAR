@@ -59,7 +59,8 @@ jobs:
           mkdir -p _site
           cp index.html _site/index.html
           cp app/build/outputs/apk/debug/app-debug.apk _site/app.apk
-          ls -lh _site/index.html _site/app.apk
+          cp app/src/main/res/drawable/qr_nequi.jpg _site/qr-nequi.jpg
+          ls -lh _site/index.html _site/app.apk _site/qr-nequi.jpg
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

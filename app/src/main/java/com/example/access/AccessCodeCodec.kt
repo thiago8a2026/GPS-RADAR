@@ -12,9 +12,11 @@ sealed interface ParsedAccessCode {
 
     data class Client(
         val canonicalCode: String,
-        val expiresAtIso: String,
+        val expiresAtIso: String?,
         val isExpired: Boolean
-    ) : ParsedAccessCode
+    ) : ParsedAccessCode {
+        val isPermanent: Boolean get() = expiresAtIso == null
+    }
 
     data object Unrecognized : ParsedAccessCode
 }
@@ -22,13 +24,13 @@ sealed interface ParsedAccessCode {
 /**
  * Generador y validador determinístico de Códigos de Acceso de cliente para GPS ANTHI.
  *
- * Formatos soportados:
+ * Formatos soportados (compatibles 1:1 entre la página web y la APK):
  * - Maestros: `ADMIN-FAOJ`, `ADMIN-GAFARO`, `ADMIN-MAESTRO3` (o su correo vinculado directo).
- * - Cliente con etiqueta única: `ANTHI-YYYYMMDD-TAG4-CHK4` (generado desde el Panel Admin).
+ * - Cliente con vigencia: `ANTHI-YYYYMMDD-TAG4-CHK4` (15 días, 1 mes, 2 meses, 1 año, etc.).
+ * - Cliente permanente: `ANTHI-PERM-TAG4-CHK4`.
  * - Cliente compacto: `ANTHI-YYYYMMDD-CHK4`.
  *
- * Funciona 100 % sin depender de `google-services.json` ni `default_web_client_id`,
- * garantizando verificación local instantánea y control estricto de fecha de vencimiento.
+ * Funciona 100 % tanto con Firestore como sin conexión, garantizando verificación instantánea.
  */
 object AccessCodeCodec {
 
@@ -38,6 +40,7 @@ object AccessCodeCodec {
 
     private val TAGGED_REGEX = Regex("^ANTHI-(\\d{8})-([A-Z0-9]{2,6})-([A-Z2-9]{4})$")
     private val COMPACT_REGEX = Regex("^ANTHI-(\\d{8})-([A-Z2-9]{4})$")
+    private val PERMANENT_REGEX = Regex("^ANTHI-PERM-([A-Z0-9]{2,6})-([A-Z2-9]{4})$")
     private val secureRandom = SecureRandom()
 
     fun randomTag(length: Int = 4): String {
@@ -74,6 +77,18 @@ object AccessCodeCodec {
         }
     }
 
+    /**
+     * Genera un código de cliente permanente (sin fecha de vencimiento).
+     */
+    fun generatePermanentClientCode(tag: String? = randomTag()): String {
+        val cleanTag = tag?.trim()?.uppercase(Locale.ROOT)
+            ?.filter { it.isLetterOrDigit() }
+            ?.takeIf { it.length in 2..6 }
+            ?: randomTag()
+        val checksum = computeChecksum("PERM-$cleanTag")
+        return "$CODE_PREFIX-PERM-$cleanTag-$checksum"
+    }
+
     fun generateClientCodeForDays(
         daysValid: Int,
         baseEpochMs: Long = System.currentTimeMillis(),
@@ -98,6 +113,22 @@ object AccessCodeCodec {
         }
 
         val normalized = AccessConfig.normalizeCode(rawInput)
+
+        val permanentMatch = PERMANENT_REGEX.matchEntire(normalized)
+        if (permanentMatch != null) {
+            val tag = permanentMatch.groupValues[1]
+            val providedChk = permanentMatch.groupValues[2]
+            val expectedChk = computeChecksum("PERM-$tag")
+            if (providedChk != expectedChk) {
+                return ParsedAccessCode.Unrecognized
+            }
+            return ParsedAccessCode.Client(
+                canonicalCode = normalized,
+                expiresAtIso = null,
+                isExpired = false
+            )
+        }
+
         val taggedMatch = TAGGED_REGEX.matchEntire(normalized)
         if (taggedMatch != null) {
             val compactDate = taggedMatch.groupValues[1]

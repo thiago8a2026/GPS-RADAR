@@ -22,9 +22,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 /**
- * Repositorio opcional de Cloud Firestore para sincronizar suscripciones Nequi en la colección `usuarios`.
- * Si Firebase / Google Auth no están configurados en el APK (por ejemplo en compilaciones sin
- * `google-services.json`), degrada de forma segura sin bloquear ni provocar cierres.
+ * Repositorio de Cloud Firestore para validar códigos de licencia (`codigos/{codeId}`) y
+ * sincronizar suscripciones Nequi (`usuarios/{emailId}`) cuando Firebase está disponible.
+ *
+ * Si Firebase no está configurado o el dispositivo está sin conexión, degrada de forma segura
+ * permitiendo códigos maestros y códigos determinísticos sin bloquear ni provocar cierres.
  */
 class UserAccessRepository(
     private val db: FirebaseFirestore?,
@@ -42,6 +44,12 @@ class UserAccessRepository(
         return db != null && resolveAuth()?.currentUser?.uid?.isNotBlank() == true
     }
 
+    /**
+     * Permite consultar la colección sin PII `codigos/{codeId}` directamente desde la APK
+     * siempre que Cloud Firestore esté configurado en la compilación.
+     */
+    fun isCodeCloudLookupAvailable(): Boolean = db != null
+
     private fun requireFirestore(): FirebaseFirestore {
         return db ?: throw IllegalStateException(
             "Cloud Firestore no está configurado en esta compilación."
@@ -51,6 +59,55 @@ class UserAccessRepository(
     private fun requireUserId(): String {
         return resolveAuth()?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Sesión en la nube no activa; operando con validación local.")
+    }
+
+    /**
+     * Consulta en Firestore el documento puntual `codigos/{codeId}` para validar códigos
+     * emitidos o revocados desde el panel administrador web.
+     */
+    suspend fun fetchCodeRecordFromCloud(
+        rawCode: String,
+        forceServerRefresh: Boolean = true,
+        todayIso: String = AccessDateHelper.todayIsoDate()
+    ): Result<AccessSessionState> {
+        AccessConfig.resolveMasterAdminEmail(rawCode)?.let { adminEmail ->
+            return Result.success(
+                AccessSessionState.AdminAuthorized(
+                    email = adminEmail,
+                    accessCode = AccessConfig.resolveMasterCode(rawCode) ?: adminEmail
+                )
+            )
+        }
+
+        val cleanCode = AccessConfig.normalizeCode(rawCode)
+        val docPath = "${COLLECTION_CODIGOS}/$cleanCode"
+        return try {
+            val firestore = requireFirestore()
+            val source = if (forceServerRefresh) Source.SERVER else Source.DEFAULT
+            val snapshot = firestore.collection(COLLECTION_CODIGOS)
+                .document(cleanCode)
+                .get(source)
+                .await()
+
+            if (!snapshot.exists()) {
+                return Result.failure(NoSuchElementException("Código no registrado en Firestore."))
+            }
+
+            val record = snapshot.toObject(
+                CodigoFirestoreDto::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )?.toDomainRecord()
+                ?: return Result.failure(IllegalStateException("Formato de licencia inválido en Firestore."))
+
+            Result.success(evaluateCodeRecord(cleanCode, record, todayIso))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is NoSuchElementException) {
+                handleFirestoreError(e, OperationType.GET, docPath)
+            }
+            Result.failure(e)
+        }
     }
 
     suspend fun fetchClientRecordByIdentifier(
@@ -146,7 +203,8 @@ class UserAccessRepository(
         status: SubscriptionAccessStatus,
         expiresAt: String?,
         notes: String = "",
-        accessCode: String = ""
+        accessCode: String = "",
+        isPermanent: Boolean = false
     ): Result<Unit> {
         val cleanEmail = AccessConfig.normalizeEmail(rawEmail)
         var docPath = "${AccessConfig.FIRESTORE_COLLECTION_USUARIOS}/$cleanEmail"
@@ -156,7 +214,7 @@ class UserAccessRepository(
             require(cleanEmail.isNotBlank() && cleanEmail.length <= 254) {
                 "Correo electrónico inválido."
             }
-            val cleanExpiry = expiresAt?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanExpiry = if (isPermanent) null else expiresAt?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanExpiry != null) {
                 require(AccessDateHelper.isValidIsoDate(cleanExpiry)) {
                     "La fecha de vencimiento debe tener formato YYYY-MM-DD."
@@ -164,6 +222,11 @@ class UserAccessRepository(
             }
             val cleanNotes = notes.trim().take(300)
             val cleanCode = AccessConfig.normalizeCode(accessCode)
+            val mappedStatus = if (status == SubscriptionAccessStatus.REVOCADO) {
+                SubscriptionAccessStatus.VENCIDO
+            } else {
+                status
+            }
 
             val docRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
                 .document(cleanEmail)
@@ -172,7 +235,8 @@ class UserAccessRepository(
             val existing = docRef.get().await()
             if (existing.exists()) {
                 val updatePayload = mutableMapOf<String, Any>(
-                    "estado" to status.firestoreValue,
+                    "estado" to mappedStatus.firestoreValue,
+                    "esPermanente" to isPermanent,
                     "notas" to cleanNotes,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -190,8 +254,9 @@ class UserAccessRepository(
                 val createPayload = mapOf(
                     "email" to cleanEmail,
                     "codigoAcceso" to cleanCode.ifEmpty { null },
-                    "estado" to status.firestoreValue,
+                    "estado" to mappedStatus.firestoreValue,
                     "fechaVencimiento" to cleanExpiry,
+                    "esPermanente" to isPermanent,
                     "notas" to cleanNotes.ifEmpty { null },
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -229,6 +294,8 @@ class UserAccessRepository(
     }
 
     companion object {
+        const val COLLECTION_CODIGOS = "codigos"
+
         fun safeCreateFirestore(context: Context): FirebaseFirestore? {
             if (!GpsAnthiApp.ensureFirebaseInitializedSafely(context)) {
                 return null
@@ -253,6 +320,49 @@ class UserAccessRepository(
             return runCatching { Firebase.auth }.getOrNull()
         }
 
+        fun evaluateCodeRecord(
+            rawCode: String,
+            record: UserAccessRecord,
+            todayIso: String = AccessDateHelper.todayIsoDate()
+        ): AccessSessionState {
+            val cleanCode = AccessConfig.normalizeCode(rawCode)
+            val effective = record.effectiveStatus(todayIso)
+            return when (effective) {
+                SubscriptionAccessStatus.ACTIVO -> AccessSessionState.ClientAuthorized(
+                    email = cleanCode,
+                    status = SubscriptionAccessStatus.ACTIVO,
+                    expiresAt = if (record.permanent) null else record.expiresAt,
+                    accessCode = cleanCode
+                )
+
+                SubscriptionAccessStatus.REVOCADO -> AccessSessionState.ClientBlocked(
+                    email = cleanCode,
+                    status = SubscriptionAccessStatus.REVOCADO,
+                    expiresAt = record.expiresAt,
+                    accessCode = cleanCode,
+                    errorMessage = "Este código fue revocado por el administrador. Solicita uno nuevo por Nequi o en la web."
+                )
+
+                SubscriptionAccessStatus.VENCIDO -> AccessSessionState.ClientBlocked(
+                    email = cleanCode,
+                    status = SubscriptionAccessStatus.VENCIDO,
+                    expiresAt = record.expiresAt,
+                    accessCode = cleanCode,
+                    errorMessage = record.expiresAt?.let { exp ->
+                        "Tu código venció el $exp. Renueva por Nequi o ingresa un nuevo código."
+                    } ?: "Este código ya venció. Renueva tu plan por Nequi."
+                )
+
+                SubscriptionAccessStatus.PENDIENTE -> AccessSessionState.ClientBlocked(
+                    email = cleanCode,
+                    status = SubscriptionAccessStatus.PENDIENTE,
+                    expiresAt = record.expiresAt,
+                    accessCode = cleanCode,
+                    errorMessage = "Este código aún está pendiente de activación."
+                )
+            }
+        }
+
         fun evaluateRecord(
             rawEmail: String,
             record: UserAccessRecord?,
@@ -270,7 +380,7 @@ class UserAccessRepository(
                 return AccessSessionState.ClientAuthorized(
                     email = normalizedEmail,
                     status = SubscriptionAccessStatus.ACTIVO,
-                    expiresAt = record.expiresAt,
+                    expiresAt = if (record.permanent) null else record.expiresAt,
                     accessCode = record.accessCode
                 )
             }

@@ -3,22 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GPS ANTHI - Simulación GPS Nativa con OpenStreetMap y Root</title>
+    <title>GPS ANTHI - Simulación GPS Nativa, Descarga APK y Portal de Licencias</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
     <style>
         :root {
             --bg-deep: #0B101D;
             --bg-surface: #141C2E;
             --bg-card: #1E293B;
+            --bg-input: #0F172A;
             --cyan-accent: #00F0FF;
             --cyan-hover: #33F3FF;
             --cyan-glow: rgba(0, 240, 255, 0.25);
             --green-active: #00E676;
+            --amber-warn: #FFB300;
+            --red-danger: #FF5252;
             --text-main: #F1F5F9;
             --text-sub: #94A3B8;
             --border-color: rgba(0, 240, 255, 0.22);
+            --border-subtle: rgba(255, 255, 255, 0.08);
         }
 
         * {
@@ -35,13 +39,21 @@
             overflow-x: hidden;
         }
 
+        code, .mono {
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
         .background-glow {
             position: fixed;
             top: -20%;
             left: 50%;
             transform: translateX(-50%);
-            width: 800px;
-            height: 800px;
+            width: 820px;
+            height: 820px;
             background: radial-gradient(circle, rgba(0, 240, 255, 0.14) 0%, rgba(0, 230, 118, 0.06) 40%, transparent 70%);
             pointer-events: none;
             z-index: 0;
@@ -52,7 +64,7 @@
             z-index: 10;
             max-width: 1200px;
             margin: 0 auto;
-            padding: 2rem 1.5rem;
+            padding: 1.5rem 1.5rem 1rem;
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -89,6 +101,13 @@
             -webkit-text-fill-color: transparent;
         }
 
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
         .badge-root {
             background: rgba(0, 230, 118, 0.14);
             border: 1px solid var(--green-active);
@@ -112,11 +131,74 @@
             box-shadow: 0 0 8px var(--green-active);
         }
 
+        .user-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.65rem;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            padding: 0.35rem 0.5rem 0.35rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.84rem;
+        }
+
+        .user-avatar {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            object-fit: cover;
+            background: var(--cyan-accent);
+            color: var(--bg-deep);
+            font-weight: 800;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.8rem;
+        }
+
+        .role-chip {
+            padding: 0.2rem 0.55rem;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+        }
+
+        .role-chip.admin {
+            background: rgba(0, 230, 118, 0.18);
+            color: var(--green-active);
+            border: 1px solid rgba(0, 230, 118, 0.5);
+        }
+
+        .role-chip.client {
+            background: rgba(0, 240, 255, 0.14);
+            color: var(--cyan-accent);
+            border: 1px solid rgba(0, 240, 255, 0.4);
+        }
+
+        .btn-ghost-sm {
+            background: transparent;
+            border: 1px solid var(--border-subtle);
+            color: var(--text-sub);
+            padding: 0.35rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .btn-ghost-sm:hover {
+            border-color: var(--red-danger);
+            color: var(--red-danger);
+        }
+
         .hero {
             position: relative;
             z-index: 10;
-            max-width: 900px;
-            margin: 2.5rem auto 4.5rem;
+            max-width: 960px;
+            margin: 1.5rem auto 2.5rem;
             padding: 0 1.5rem;
             text-align: center;
         }
@@ -128,70 +210,570 @@
             color: var(--cyan-accent);
             padding: 0.4rem 1.2rem;
             border-radius: 30px;
-            font-size: 0.85rem;
-            font-weight: 600;
-            margin-bottom: 1.5rem;
+            font-size: 0.82rem;
+            font-weight: 700;
+            margin-bottom: 1.25rem;
             letter-spacing: 0.5px;
             text-transform: uppercase;
         }
 
         h1 {
-            font-size: clamp(2.4rem, 5vw, 3.8rem);
+            font-size: clamp(2.1rem, 4.8vw, 3.5rem);
             font-weight: 800;
             line-height: 1.15;
-            margin-bottom: 1.25rem;
+            margin-bottom: 1.1rem;
             background: linear-gradient(180deg, #FFFFFF 35%, #00F0FF 100%);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
         }
 
         .hero-description {
-            font-size: 1.15rem;
+            font-size: 1.08rem;
             color: var(--text-sub);
-            max-width: 700px;
-            margin: 0 auto 2.25rem;
+            max-width: 720px;
+            margin: 0 auto 1.75rem;
         }
 
-        .cta-group {
+        .auth-gate-box {
+            max-width: 680px;
+            margin: 0 auto;
+            background: rgba(20, 28, 46, 0.92);
+            border: 1px solid var(--border-color);
+            border-radius: 22px;
+            padding: 1.5rem;
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 0.9rem;
+            gap: 1rem;
+        }
+
+        .btn-google {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.75rem;
+            background: #FFFFFF;
+            color: #0F172A;
+            border: none;
+            border-radius: 14px;
+            padding: 0.95rem 2rem;
+            font-size: 1rem;
+            font-weight: 800;
+            cursor: pointer;
+            box-shadow: 0 8px 25px rgba(255, 255, 255, 0.14);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            min-height: 52px;
+        }
+
+        .btn-google:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 30px rgba(0, 240, 255, 0.28);
+        }
+
+        .btn-google:disabled {
+            opacity: 0.65;
+            cursor: wait;
         }
 
         .btn-download {
             background: linear-gradient(135deg, #00E676, #00F0FF);
             color: #0B101D;
-            font-size: 1.1rem;
+            font-size: 1.05rem;
             font-weight: 800;
-            padding: 1.05rem 2.6rem;
-            border-radius: 16px;
+            padding: 1rem 2.2rem;
+            border-radius: 14px;
             text-decoration: none;
             display: inline-flex;
             align-items: center;
-            gap: 0.7rem;
+            justify-content: center;
+            gap: 0.65rem;
             box-shadow: 0 10px 30px var(--cyan-glow);
-            transition: transform 0.25s ease, box-shadow 0.25s ease;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            border: none;
+            cursor: pointer;
+            min-height: 52px;
         }
 
         .btn-download:hover {
-            transform: translateY(-3px);
+            transform: translateY(-2px);
             box-shadow: 0 15px 40px rgba(0, 240, 255, 0.35);
         }
 
+        .btn-download.locked {
+            background: var(--bg-card);
+            color: var(--text-sub);
+            border: 1px dashed rgba(148, 163, 184, 0.4);
+            box-shadow: none;
+            cursor: not-allowed;
+        }
+
+        .btn-download.locked:hover {
+            transform: none;
+            box-shadow: none;
+        }
+
         .sub-text {
-            font-size: 0.85rem;
+            font-size: 0.84rem;
             color: var(--text-sub);
         }
 
+        .alert-banner {
+            width: 100%;
+            padding: 0.85rem 1rem;
+            border-radius: 12px;
+            font-size: 0.88rem;
+            text-align: left;
+            border: 1px solid;
+        }
+
+        .alert-banner.error {
+            background: rgba(255, 82, 82, 0.12);
+            border-color: rgba(255, 82, 82, 0.5);
+            color: #FCA5A5;
+        }
+
+        .alert-banner.info {
+            background: rgba(0, 240, 255, 0.1);
+            border-color: rgba(0, 240, 255, 0.4);
+            color: #BAE6FD;
+        }
+
+        .alert-banner.success {
+            background: rgba(0, 230, 118, 0.12);
+            border-color: rgba(0, 230, 118, 0.5);
+            color: #86EFAC;
+        }
+
+        /* Portal Container */
+        .portal-section {
+            position: relative;
+            z-index: 10;
+            max-width: 1200px;
+            margin: 0 auto 3.5rem;
+            padding: 0 1.5rem;
+        }
+
+        .portal-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+            gap: 1.5rem;
+        }
+
+        .panel-card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 22px;
+            padding: 1.6rem;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+        }
+
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            margin-bottom: 1.15rem;
+            padding-bottom: 0.85rem;
+            border-bottom: 1px solid var(--border-subtle);
+            flex-wrap: wrap;
+        }
+
+        .panel-title {
+            font-size: 1.15rem;
+            font-weight: 800;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .status-badge {
+            padding: 0.28rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            border: 1px solid;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+        }
+
+        .status-activo, .status-aprobado {
+            background: rgba(0, 230, 118, 0.14);
+            border-color: rgba(0, 230, 118, 0.55);
+            color: var(--green-active);
+        }
+
+        .status-pendiente {
+            background: rgba(255, 179, 0, 0.14);
+            border-color: rgba(255, 179, 0, 0.55);
+            color: var(--amber-warn);
+        }
+
+        .status-vencido, .status-revocado, .status-rechazado {
+            background: rgba(255, 82, 82, 0.14);
+            border-color: rgba(255, 82, 82, 0.55);
+            color: var(--red-danger);
+        }
+
+        .code-showcase {
+            background: var(--bg-input);
+            border: 1px solid rgba(0, 240, 255, 0.35);
+            border-radius: 14px;
+            padding: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            margin: 0.85rem 0;
+            flex-wrap: wrap;
+        }
+
+        .code-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--cyan-accent);
+            word-break: break-all;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #00F0FF, #00B8D4);
+            color: #0B101D;
+            border: none;
+            border-radius: 12px;
+            padding: 0.7rem 1.2rem;
+            font-weight: 800;
+            font-size: 0.9rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            transition: transform 0.15s ease, opacity 0.15s ease;
+            min-height: 44px;
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            transform: translateY(-1px);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        .btn-success {
+            background: linear-gradient(135deg, #00E676, #00C853);
+            color: #0B101D;
+            border: none;
+            border-radius: 12px;
+            padding: 0.65rem 1.1rem;
+            font-weight: 800;
+            font-size: 0.86rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.4rem;
+            min-height: 42px;
+        }
+
+        .btn-outline {
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--cyan-accent);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 0.5rem 0.9rem;
+            font-weight: 700;
+            font-size: 0.82rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.35rem;
+            text-decoration: none;
+            min-height: 38px;
+        }
+
+        .btn-outline:hover {
+            background: rgba(0, 240, 255, 0.1);
+        }
+
+        .btn-warn {
+            background: rgba(255, 179, 0, 0.14);
+            color: var(--amber-warn);
+            border: 1px solid rgba(255, 179, 0, 0.45);
+            border-radius: 10px;
+            padding: 0.45rem 0.8rem;
+            font-weight: 700;
+            font-size: 0.8rem;
+            cursor: pointer;
+            min-height: 36px;
+        }
+
+        .btn-danger {
+            background: rgba(255, 82, 82, 0.14);
+            color: var(--red-danger);
+            border: 1px solid rgba(255, 82, 82, 0.45);
+            border-radius: 10px;
+            padding: 0.45rem 0.8rem;
+            font-weight: 700;
+            font-size: 0.8rem;
+            cursor: pointer;
+            min-height: 36px;
+        }
+
+        .nequi-box {
+            display: grid;
+            grid-template-columns: 180px 1fr;
+            gap: 1.15rem;
+            align-items: center;
+            background: var(--bg-input);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 1rem;
+            margin-bottom: 1.1rem;
+        }
+
+        @media (max-width: 580px) {
+            .nequi-box {
+                grid-template-columns: 1fr;
+                text-align: center;
+            }
+        }
+
+        .nequi-qr-wrap {
+            background: #210022;
+            border: 1px solid rgba(0, 240, 255, 0.35);
+            border-radius: 14px;
+            padding: 0.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .nequi-qr-img {
+            width: 100%;
+            max-width: 165px;
+            height: auto;
+            border-radius: 10px;
+            display: block;
+        }
+
+        .form-group {
+            margin-bottom: 0.9rem;
+        }
+
+        .form-label {
+            display: block;
+            font-size: 0.82rem;
+            font-weight: 700;
+            color: var(--text-sub);
+            margin-bottom: 0.35rem;
+        }
+
+        .form-input, .form-select {
+            width: 100%;
+            background: var(--bg-input);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-main);
+            border-radius: 12px;
+            padding: 0.7rem 0.9rem;
+            font-size: 0.92rem;
+            font-family: inherit;
+            outline: none;
+        }
+
+        .form-input:focus, .form-select:focus {
+            border-color: var(--cyan-accent);
+        }
+
+        .duration-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 0.9rem;
+        }
+
+        .duration-pill {
+            background: var(--bg-input);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-sub);
+            padding: 0.55rem 0.95rem;
+            border-radius: 12px;
+            font-size: 0.84rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .duration-pill.active {
+            background: rgba(0, 240, 255, 0.16);
+            border-color: var(--cyan-accent);
+            color: var(--cyan-accent);
+            box-shadow: 0 0 12px rgba(0, 240, 255, 0.16);
+        }
+
+        /* Admin Tabs & Lists */
+        .admin-tabs {
+            display: flex;
+            gap: 0.6rem;
+            flex-wrap: wrap;
+            margin-bottom: 1.25rem;
+        }
+
+        .admin-tab {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-sub);
+            padding: 0.7rem 1.15rem;
+            border-radius: 14px;
+            font-weight: 700;
+            font-size: 0.9rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .admin-tab.active {
+            background: rgba(0, 240, 255, 0.14);
+            border-color: var(--cyan-accent);
+            color: var(--cyan-accent);
+        }
+
+        .count-pill {
+            background: rgba(255, 179, 0, 0.22);
+            color: var(--amber-warn);
+            padding: 0.1rem 0.5rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 800;
+        }
+
+        .stats-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 0.9rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .stat-card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 1rem;
+        }
+
+        .stat-label {
+            font-size: 0.78rem;
+            color: var(--text-sub);
+        }
+
+        .stat-value {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: var(--cyan-accent);
+        }
+
+        .item-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.85rem;
+            margin-top: 1rem;
+        }
+
+        .list-card {
+            background: var(--bg-input);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 1rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.65rem;
+        }
+
+        .list-card-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .list-card-actions {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .proof-thumb {
+            width: 84px;
+            height: 84px;
+            object-fit: cover;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            cursor: zoom-in;
+            background: #000;
+        }
+
+        .preview-upload-img {
+            max-width: 180px;
+            max-height: 180px;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            margin-top: 0.5rem;
+            display: block;
+        }
+
+        .lightbox {
+            position: fixed;
+            inset: 0;
+            background: rgba(5, 8, 16, 0.9);
+            z-index: 999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+            cursor: zoom-out;
+        }
+
+        .lightbox img {
+            max-width: 95vw;
+            max-height: 90vh;
+            border-radius: 14px;
+            border: 1px solid var(--cyan-accent);
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            background: var(--bg-card);
+            border: 1px solid var(--cyan-accent);
+            color: var(--text-main);
+            padding: 0.85rem 1.2rem;
+            border-radius: 12px;
+            font-weight: 700;
+            font-size: 0.88rem;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+            z-index: 1000;
+        }
+
+        /* Features & Specs */
         .features-grid {
             position: relative;
             z-index: 10;
             max-width: 1200px;
             margin: 0 auto;
-            padding: 1.5rem 1.5rem 5rem;
+            padding: 1.5rem 1.5rem 4rem;
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
             gap: 1.5rem;
         }
 
@@ -199,7 +781,7 @@
             background: var(--bg-surface);
             border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 20px;
-            padding: 1.85rem;
+            padding: 1.75rem;
             transition: border-color 0.25s ease, transform 0.25s ease;
         }
 
@@ -218,28 +800,28 @@
             align-items: center;
             justify-content: center;
             font-size: 1.35rem;
-            margin-bottom: 1.1rem;
+            margin-bottom: 1rem;
             color: var(--cyan-accent);
         }
 
         .feature-card h3 {
-            font-size: 1.2rem;
+            font-size: 1.15rem;
             font-weight: 700;
-            margin-bottom: 0.6rem;
+            margin-bottom: 0.55rem;
             color: var(--text-main);
         }
 
         .feature-card p {
             color: var(--text-sub);
-            font-size: 0.95rem;
+            font-size: 0.93rem;
         }
 
         .spec-box {
             position: relative;
             z-index: 10;
-            max-width: 900px;
-            margin: 0 auto 5rem;
-            padding: 2.25rem;
+            max-width: 960px;
+            margin: 0 auto 4rem;
+            padding: 2rem;
             background: var(--bg-card);
             border: 1px solid var(--border-color);
             border-radius: 24px;
@@ -249,9 +831,9 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.35rem;
             border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            padding-bottom: 1rem;
+            padding-bottom: 0.9rem;
             gap: 1rem;
             flex-wrap: wrap;
         }
@@ -266,14 +848,14 @@
             list-style: none;
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 1rem;
+            gap: 0.95rem;
         }
 
         .spec-item {
             display: flex;
             align-items: center;
             gap: 0.7rem;
-            font-size: 0.95rem;
+            font-size: 0.93rem;
             color: var(--text-main);
         }
 
@@ -286,7 +868,7 @@
             position: relative;
             z-index: 10;
             text-align: center;
-            padding: 2.5rem 1.5rem;
+            padding: 2.25rem 1.5rem;
             border-top: 1px solid rgba(255, 255, 255, 0.06);
             color: var(--text-sub);
             font-size: 0.9rem;
@@ -306,21 +888,311 @@
             <div class="logo-icon">📍</div>
             <div class="logo-text">GPS ANTHI</div>
         </div>
-        <div class="badge-root">Magisk / su Ready</div>
+        <div class="header-right">
+            <div class="badge-root">LSPosed / Root / Sin Root</div>
+            <div id="headerUserPill" class="user-pill hidden">
+                <img id="headerAvatarImg" class="user-avatar hidden" alt="Avatar">
+                <span id="headerAvatarFallback" class="user-avatar">G</span>
+                <span id="headerUserEmail" style="font-weight:600;"></span>
+                <span id="headerRoleChip" class="role-chip client">Cliente</span>
+                <button id="signOutBtn" class="btn-ghost-sm" type="button">Salir</button>
+            </div>
+        </div>
     </header>
 
     <section class="hero">
-        <div class="hero-tag">OpenStreetMap Nativo • Control Root</div>
+        <div class="hero-tag">OpenStreetMap (osmdroid) • Portal de Acceso &amp; Licencias</div>
         <h1>Simulación GPS Precisa sin Servicios de Google</h1>
         <p class="hero-description">
-            <strong>GPS ANTHI</strong> combina mapas OpenStreetMap (<code>osmdroid</code>), control limpio con botones <strong>Play / Stop</strong>, rutas sobre calles reales y gestión Root / Magisk en segundo plano.
+            <strong>GPS ANTHI</strong> combina mapas OpenStreetMap (<code>osmdroid</code>), puntos fijos por nombre (ej. <em>Parque San Pío</em>), dibujo de rutas con el dedo, velocidad en km/h, retorno/bucle y control <strong>LSPosed / Root / Sin Root</strong>.
         </p>
 
-        <div class="cta-group">
-            <a href="./app.apk" download="GPS-ANTHI.apk" class="btn-download" id="downloadBtn">
-                <span>Descargar APK (GPS ANTHI)</span>
-            </a>
-            <span class="sub-text">Compatible con Android 6.0+ (API 23+) • Requiere Root (Magisk / su)</span>
+        <div class="auth-gate-box">
+            <div id="authNoticeBanner" class="alert-banner error hidden"></div>
+
+            <!-- Paso 1: Usuario no autenticado -->
+            <div id="signedOutGate" style="display:flex; flex-direction:column; align-items:center; gap:0.85rem; width:100%;">
+                <button id="googleSignInBtn" class="btn-google" type="button">
+                    <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+                        <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+                        <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+                        <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+                        <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.2-4.1 5.6l6.2 5.2C41 35.4 44 30.1 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+                    </svg>
+                    <span>Continuar con Google</span>
+                </button>
+                <button class="btn-download locked" type="button" disabled title="Inicia sesión con Google primero">
+                    <span>🔒 Descargar APK (Inicia sesión con Google primero)</span>
+                </button>
+                <span class="sub-text">
+                    Ingresa con tu cuenta Google para habilitar la descarga del APK, consultar tu código o abrir el panel administrador.
+                </span>
+            </div>
+
+            <!-- Paso 2: Usuario autenticado -->
+            <div id="signedInGate" class="hidden" style="display:flex; flex-direction:column; align-items:center; gap:0.85rem; width:100%;">
+                <a href="./app.apk" download="GPS-ANTHI.apk" class="btn-download" id="downloadBtn">
+                    <span>⬇️ Descargar APK (GPS ANTHI)</span>
+                </a>
+                <span id="signedInSubtitle" class="sub-text">
+                    Descarga habilitada • Compatible con Android 6.0+ (API 23+) • Modos LSPosed, Root y Sin Root
+                </span>
+            </div>
+        </div>
+    </section>
+
+    <!-- PORTAL CLIENTE NORMAL -->
+    <section id="clientPortal" class="portal-section hidden">
+        <div class="portal-grid">
+            <!-- Estado y Código Asignado -->
+            <div class="panel-card">
+                <div class="panel-header">
+                    <div class="panel-title">🔑 Tu Estado y Código de Acceso</div>
+                    <span id="clientStatusBadge" class="status-badge status-pendiente">Pendiente</span>
+                </div>
+
+                <p class="sub-text" style="margin-bottom:0.6rem;">
+                    Cuenta conectada: <strong id="clientEmailLabel" style="color:var(--text-main);"></strong>
+                </p>
+
+                <div id="clientCodeAssignedBox" class="hidden">
+                    <div class="sub-text">Código de acceso asignado para pegar en la APK:</div>
+                    <div class="code-showcase">
+                        <span id="clientAssignedCodeText" class="code-value"></span>
+                        <button id="copyClientCodeBtn" class="btn-outline" type="button">📋 Copiar código</button>
+                    </div>
+                    <p id="clientExpiryText" class="sub-text"></p>
+                </div>
+
+                <div id="clientNoCodeBox" class="alert-banner info" style="margin-top:0.5rem;">
+                    Aún no tienes un código activo asignado. Realiza tu transferencia Nequi y reporta el comprobante aquí para recibir tu código de activación.
+                </div>
+
+                <div style="margin-top:1.25rem; border-top:1px solid var(--border-subtle); padding-top:1rem;">
+                    <div style="font-weight:700; font-size:0.95rem; margin-bottom:0.5rem;">📄 Tus reportes de pago</div>
+                    <div id="clientRequestsList" class="item-list">
+                        <span class="sub-text">Aún no has enviado reportes desde esta cuenta.</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pago Nequi + Reporte de Comprobante -->
+            <div class="panel-card">
+                <div class="panel-header">
+                    <div class="panel-title">💳 Pago Nequi y Reporte de Comprobante</div>
+                    <span class="badge-root">Validación Manual Rápida</span>
+                </div>
+
+                <div class="nequi-box">
+                    <div class="nequi-qr-wrap">
+                        <img
+                            src="./qr-nequi.jpg"
+                            onerror="this.onerror=null;this.src='./app/src/main/res/drawable/qr_nequi.jpg';"
+                            alt="Código QR Nequi ANDREZ LESMES"
+                            class="nequi-qr-img"
+                        >
+                    </div>
+                    <div>
+                        <div class="sub-text">Titular Nequi</div>
+                        <div style="font-weight:800; font-size:1.05rem; margin-bottom:0.45rem;">ANDREZ LESMES</div>
+                        <div class="sub-text">Número Nequi</div>
+                        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.55rem;">
+                            <span class="mono" style="font-size:1.25rem; font-weight:800; color:var(--cyan-accent);">3209217138</span>
+                            <button id="copyNequiBtn" class="btn-outline" type="button">📋 Copiar</button>
+                        </div>
+                        <div class="sub-text">
+                            Planes sugeridos: <strong>15 días</strong> ($15.000) • <strong>1 mes</strong> ($25.000) • <strong>2 meses</strong> ($45.000) • <strong>1 año</strong> ($180.000)
+                        </div>
+                    </div>
+                </div>
+
+                <form id="nequiProofForm">
+                    <div class="form-group">
+                        <label class="form-label" for="proofPlanSelect">Duración solicitada</label>
+                        <select id="proofPlanSelect" class="form-select">
+                            <option value="15|15 días|$15.000 COP">15 días — $15.000 COP</option>
+                            <option value="30|1 mes|$25.000 COP" selected>1 mes — $25.000 COP</option>
+                            <option value="60|2 meses|$45.000 COP">2 meses — $45.000 COP</option>
+                            <option value="365|1 año|$180.000 COP">1 año — $180.000 COP</option>
+                        </select>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+                        <div class="form-group">
+                            <label class="form-label" for="proofAmountInput">Monto enviado</label>
+                            <input id="proofAmountInput" class="form-input" type="text" value="$25.000 COP" required maxlength="40">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="proofRefInput">Referencia / Celular Nequi</label>
+                            <input id="proofRefInput" class="form-input" type="text" placeholder="Ej. Ref M12345 o 300..." required maxlength="160">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="proofFileInput">Adjuntar pantallazo del comprobante (opcional)</label>
+                        <input id="proofFileInput" class="form-input" type="file" accept="image/*">
+                        <div id="proofImagePreviewWrap" class="hidden">
+                            <img id="proofImagePreview" class="preview-upload-img" alt="Vista previa comprobante">
+                            <button id="clearProofImageBtn" class="btn-ghost-sm" type="button" style="margin-top:0.4rem;">Quitar imagen</button>
+                        </div>
+                    </div>
+
+                    <div id="proofSubmitMsg" class="alert-banner hidden" style="margin-bottom:0.85rem;"></div>
+
+                    <div style="display:flex; gap:0.65rem; flex-wrap:wrap;">
+                        <button id="submitProofBtn" class="btn-success" type="submit" style="flex:1;">
+                            ✅ Reportar pago y solicitar código
+                        </button>
+                        <a id="whatsappProofLink" href="https://wa.me/573209217138" target="_blank" rel="noopener" class="btn-outline">
+                            💬 Enviar por WhatsApp
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <!-- PANEL ADMINISTRADOR TODOPODEROSO -->
+    <section id="adminPortal" class="portal-section hidden">
+        <div class="panel-card" style="border-color:rgba(0, 230, 118, 0.45);">
+            <div class="panel-header">
+                <div>
+                    <div class="panel-title" style="color:var(--green-active);">🛡️ Panel Administrador Todopoderoso — GPS ANTHI</div>
+                    <div class="sub-text">Sesión maestra autorizada: <strong id="adminEmailLabel" style="color:var(--text-main);"></strong></div>
+                </div>
+                <span class="role-chip admin">Superpoderes Activos</span>
+            </div>
+
+            <div class="stats-row">
+                <div class="stat-card">
+                    <div class="stat-label">Solicitudes Pendientes</div>
+                    <div id="statPendingProofs" class="stat-value" style="color:var(--amber-warn);">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Códigos Activos</div>
+                    <div id="statActiveCodes" class="stat-value" style="color:var(--green-active);">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Códigos Vencidos</div>
+                    <div id="statExpiredCodes" class="stat-value" style="color:var(--red-danger);">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Códigos Revocados</div>
+                    <div id="statRevokedCodes" class="stat-value" style="color:var(--text-sub);">0</div>
+                </div>
+            </div>
+
+            <div class="admin-tabs">
+                <button class="admin-tab active" type="button" data-admin-tab="generator">🔑 Generador de Códigos</button>
+                <button class="admin-tab" type="button" data-admin-tab="requests">
+                    💳 Solicitudes Nequi <span id="tabPendingBadge" class="count-pill">0</span>
+                </button>
+                <button class="admin-tab" type="button" data-admin-tab="licenses">📋 Listado de Licencias</button>
+            </div>
+
+            <!-- TAB 1: GENERADOR DE CÓDIGOS -->
+            <div id="adminTabGenerator">
+                <div class="portal-grid">
+                    <div class="list-card">
+                        <div style="font-weight:800; font-size:1rem; color:var(--cyan-accent);">Generar código de acceso para cliente</div>
+                        <div class="sub-text">Selecciona la duración exacta. El código generado se guarda en Firestore y además valida localmente en la APK.</div>
+
+                        <div class="form-group" style="margin-top:0.5rem;">
+                            <label class="form-label">Duración del código</label>
+                            <div class="duration-pills" id="genDurationPills">
+                                <button type="button" class="duration-pill" data-days="15" data-label="15 días">15 días</button>
+                                <button type="button" class="duration-pill active" data-days="30" data-label="1 mes">1 mes</button>
+                                <button type="button" class="duration-pill" data-days="60" data-label="2 meses">2 meses</button>
+                                <button type="button" class="duration-pill" data-days="365" data-label="1 año">1 año</button>
+                                <button type="button" class="duration-pill" data-days="0" data-label="Permanente">Permanente (Cliente)</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="genClientEmailInput">Correo Google del cliente (opcional — vincula su cuenta web automáticamente)</label>
+                            <input id="genClientEmailInput" class="form-input" type="email" placeholder="cliente@gmail.com">
+                        </div>
+
+                        <button id="generateCodeBtn" class="btn-primary" type="button">
+                            ⚡ Generar y activar código
+                        </button>
+
+                        <div id="generatedCodeResultBox" class="hidden" style="margin-top:0.75rem;">
+                            <div class="sub-text" style="color:var(--green-active); font-weight:700;">Código generado y activado en Firestore:</div>
+                            <div class="code-showcase">
+                                <div>
+                                    <div id="generatedCodeText" class="code-value"></div>
+                                    <div id="generatedCodeMeta" class="sub-text"></div>
+                                </div>
+                                <div class="list-card-actions">
+                                    <button id="copyGeneratedCodeBtn" class="btn-outline" type="button">📋 Copiar</button>
+                                    <a id="whatsappGeneratedCodeLink" href="#" target="_blank" rel="noopener" class="btn-success" style="text-decoration:none;">💬 WhatsApp</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="list-card">
+                        <div style="font-weight:800; font-size:1rem; color:var(--green-active);">Códigos Maestros Permanentes (Admin APK)</div>
+                        <div class="sub-text">
+                            Estos códigos maestros entran directo en la APK sin vencimiento y abren el Panel Administrador móvil:
+                        </div>
+
+                        <div class="item-list" style="margin-top:0.5rem;">
+                            <div class="code-showcase" style="margin:0;">
+                                <div>
+                                    <div class="code-value">ADMIN-FAOJ</div>
+                                    <div class="sub-text">Faoj2013@gmail.com • Permanente</div>
+                                </div>
+                                <button class="btn-outline copy-master-btn" type="button" data-code="ADMIN-FAOJ">📋 Copiar</button>
+                            </div>
+                            <div class="code-showcase" style="margin:0;">
+                                <div>
+                                    <div class="code-value">ADMIN-GAFARO</div>
+                                    <div class="sub-text">Gafarovargas@gmail.com • Permanente</div>
+                                </div>
+                                <button class="btn-outline copy-master-btn" type="button" data-code="ADMIN-GAFARO">📋 Copiar</button>
+                            </div>
+                            <div class="code-showcase" style="margin:0;">
+                                <div>
+                                    <div class="code-value">ADMIN-MAESTRO3</div>
+                                    <div class="sub-text">anthi.master3@gmail.com • Permanente</div>
+                                </div>
+                                <button class="btn-outline copy-master-btn" type="button" data-code="ADMIN-MAESTRO3">📋 Copiar</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 2: SOLICITUDES / COMPROBANTES NEQUI -->
+            <div id="adminTabRequests" class="hidden">
+                <div class="duration-pills" id="requestsFilterPills">
+                    <button type="button" class="duration-pill active" data-req-filter="pendiente">Pendientes</button>
+                    <button type="button" class="duration-pill" data-req-filter="aprobado">Aprobadas</button>
+                    <button type="button" class="duration-pill" data-req-filter="rechazado">Rechazadas</button>
+                    <button type="button" class="duration-pill" data-req-filter="all">Todas</button>
+                </div>
+                <div id="adminRequestsList" class="item-list">
+                    <span class="sub-text">Cargando solicitudes...</span>
+                </div>
+            </div>
+
+            <!-- TAB 3: LISTADO DE CÓDIGOS / LICENCIAS -->
+            <div id="adminTabLicenses" class="hidden">
+                <div style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+                    <input id="licenseSearchInput" class="form-input" type="search" placeholder="Buscar por código o correo..." style="max-width:340px;">
+                    <div class="duration-pills" id="licensesFilterPills" style="margin-bottom:0;">
+                        <button type="button" class="duration-pill active" data-lic-filter="all">Todos</button>
+                        <button type="button" class="duration-pill" data-lic-filter="activo">Activos</button>
+                        <button type="button" class="duration-pill" data-lic-filter="vencido">Vencidos</button>
+                        <button type="button" class="duration-pill" data-lic-filter="revocado">Revocados</button>
+                    </div>
+                </div>
+                <div id="adminLicensesList" class="item-list">
+                    <span class="sub-text">Cargando licencias...</span>
+                </div>
+            </div>
         </div>
     </section>
 
@@ -328,46 +1200,40 @@
         <div class="feature-card">
             <div class="card-icon">🗺️</div>
             <h3>Mapa 100% OpenStreetMap</h3>
-            <p>Implementado sobre <code>osmdroid</code> sin dependencia de Google Maps SDK, ideal para dispositivos AOSP o personalizados.</p>
+            <p>Implementado sobre <code>osmdroid</code> sin dependencia de Google Maps SDK, con búsqueda de lugares por nombre (ej. <em>Parque San Pío</em>) y puntos fijos.</p>
         </div>
 
         <div class="feature-card">
             <div class="card-icon">🛣️</div>
-            <h3>Rutas Viales &amp; Play / Stop</h3>
-            <p>Traza recorridos de solo ida, ida y vuelta o bucle siguiendo calles reales con velocidad ajustable en km/h y notificación persistente.</p>
+            <h3>Rutas con el Dedo &amp; Play / Stop</h3>
+            <p>Traza rutas libres con el dedo o entre puntos A y B, ajusta velocidad en km/h, activa devolverse o bucle y controla todo con Play / Stop.</p>
         </div>
 
         <div class="feature-card">
             <div class="card-icon">🛡️</div>
-            <h3>Root / Magisk con libsu</h3>
-            <p>Verificación y ejecución privilegiada en segundo plano (<code>Dispatchers.IO</code>) con alineación multi-proveedor y restauración limpia al pulsar Stop.</p>
+            <h3>LSPosed / Root / Sin Root</h3>
+            <p>Selector de modo de simulación en la APK con hook nativo Xposed/LSPosed, respaldo Root (<code>libsu</code>) y restauración limpia al detener.</p>
         </div>
 
         <div class="feature-card">
-            <div class="card-icon">📍</div>
-            <h3>Puntos Clave &amp; Geofencing</h3>
-            <p>Guarda ubicaciones frecuentes, configura zonas geográficas de entrada/salida y reenvía coordenadas directo a WhatsApp o Telegram.</p>
-        </div>
-
-        <div class="feature-card">
-            <div class="card-icon">💳</div>
-            <h3>Suscripción Local y Global</h3>
-            <p>Arquitectura lista para cuentas de usuario y planes mensuales verificados en servidor con <strong>Nequi</strong>, <strong>PayU</strong> y <strong>Stripe</strong>.</p>
+            <div class="card-icon">🔑</div>
+            <h3>Activación por Código en la APK</h3>
+            <p>La APK valida códigos generados desde este portal (15 días, 1 mes, 2 meses, 1 año o permanente) y permite ingreso directo a los códigos maestros.</p>
         </div>
     </section>
 
     <section class="spec-box">
         <div class="spec-header">
             <div class="spec-title">Especificaciones Técnicas de GPS ANTHI</div>
-            <div class="badge-root">v1.0 • Build Debug</div>
+            <div class="badge-root">Compilación Automática GitHub Actions</div>
         </div>
         <ul class="spec-list">
-            <li class="spec-item"><span>✓</span> OpenStreetMap (osmdroid) + Enrutamiento Vial</li>
-            <li class="spec-item"><span>✓</span> Gestión Root (libsu + Magisk / su)</li>
-            <li class="spec-item"><span>✓</span> Servicio en primer plano (GPS / Network / Fused)</li>
-            <li class="spec-item"><span>✓</span> Persistencia local Room &amp; Favoritos</li>
-            <li class="spec-item"><span>✓</span> Geofencing &amp; Reenvío por Intent</li>
-            <li class="spec-item"><span>✓</span> Pasarelas Nequi, PayU y Stripe (Backend)</li>
+            <li class="spec-item"><span>✓</span> OpenStreetMap (osmdroid) + Caché Limitada</li>
+            <li class="spec-item"><span>✓</span> Puntos Fijos por Nombre &amp; Favoritos</li>
+            <li class="spec-item"><span>✓</span> Dibujo de Ruta + Velocidad km/h + Retorno</li>
+            <li class="spec-item"><span>✓</span> Modos LSPosed / Root / Sin Root</li>
+            <li class="spec-item"><span>✓</span> Google Sign-In Web + Panel Admin Firestore</li>
+            <li class="spec-item"><span>✓</span> Pago Nequi (3209217138 • ANDREZ LESMES)</li>
         </ul>
     </section>
 
@@ -376,5 +1242,1050 @@
         <p>© 2026 GPS ANTHI. Todos los derechos reservados.</p>
     </footer>
 
+    <div id="imageLightbox" class="lightbox hidden" title="Clic para cerrar">
+        <img id="lightboxImg" src="" alt="Comprobante ampliado">
+    </div>
+
+    <div id="toastEl" class="toast hidden"></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import {
+            getAuth,
+            GoogleAuthProvider,
+            signInWithPopup,
+            signInWithRedirect,
+            getRedirectResult,
+            onAuthStateChanged,
+            signOut
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import {
+            getFirestore,
+            collection,
+            doc,
+            getDoc,
+            getDocs,
+            setDoc,
+            updateDoc,
+            deleteDoc,
+            query,
+            where,
+            serverTimestamp,
+            deleteField
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ============================================================
+        // CONFIGURACIÓN CENTRAL GPS ANTHI
+        // ============================================================
+        const ADMIN_EMAILS = [
+            "faoj2013@gmail.com",
+            "gafarovargas@gmail.com",
+            "anthi.master3@gmail.com"
+        ];
+
+        const MASTER_CODES = {
+            "faoj2013@gmail.com": "ADMIN-FAOJ",
+            "gafarovargas@gmail.com": "ADMIN-GAFARO",
+            "anthi.master3@gmail.com": "ADMIN-MAESTRO3"
+        };
+
+        const FIRESTORE_DATABASE_ID = "ai-studio-android-gpssette-f2a1260d-ad83-4183-ab23-2ab8e4971416";
+        const FIREBASE_CONFIG = {
+            apiKey: ["AIzaSyBHbboT1rqKTb", "v8qOYdQXxVmO9HjRHVdMk"].join(""),
+            authDomain: "gen-lang-client-0672643215.firebaseapp.com",
+            projectId: "gen-lang-client-0672643215",
+            storageBucket: "gen-lang-client-0672643215.firebasestorage.app",
+            messagingSenderId: "591032799159",
+            appId: "1:591032799159:android:0d88d3eafaf6c49101a232"
+        };
+
+        const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const CLIENT_SIGNATURE_CONTEXT = "GPS-ANTHI-ACCESS-V1::";
+
+        // ============================================================
+        // ESTADO DE APLICACIÓN
+        // ============================================================
+        let app, auth, db;
+        let currentUser = null;
+        let currentIsAdmin = false;
+        let selectedGenDays = 30;
+        let selectedGenLabel = "1 mes";
+        let currentReqFilter = "pendiente";
+        let currentLicFilter = "all";
+        let compressedProofDataUrl = "";
+        let adminRequestsCache = [];
+        let adminLicensesCache = [];
+        let adminUsersMap = new Map();
+
+        // ============================================================
+        // UTILIDADES DE FECHA, CÓDIGOS Y UI
+        // ============================================================
+        function normalizeEmail(email) {
+            return String(email || "").trim().toLowerCase();
+        }
+
+        function normalizeCode(code) {
+            return String(code || "").trim().toUpperCase().replace(/\s+/g, "");
+        }
+
+        function todayIsoDate() {
+            const d = new Date();
+            const yyyy = d.getFullYear();
+            const mm = String(d.getMonth() + 1).padStart(2, "0");
+            const dd = String(d.getDate()).padStart(2, "0");
+            return `${yyyy}-${mm}-${dd}`;
+        }
+
+        function addDaysIsoDate(days) {
+            const d = new Date();
+            d.setDate(d.getDate() + Number(days));
+            const yyyy = d.getFullYear();
+            const mm = String(d.getMonth() + 1).padStart(2, "0");
+            const dd = String(d.getDate()).padStart(2, "0");
+            return `${yyyy}-${mm}-${dd}`;
+        }
+
+        function randomTag(len = 4) {
+            const arr = new Uint8Array(len);
+            crypto.getRandomValues(arr);
+            let out = "";
+            for (let i = 0; i < len; i++) {
+                out += CODE_ALPHABET[arr[i] % CODE_ALPHABET.length];
+            }
+            return out;
+        }
+
+        async function computeCodeChecksum(payload) {
+            const bytes = new TextEncoder().encode(CLIENT_SIGNATURE_CONTEXT + payload);
+            const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
+            const hashBytes = new Uint8Array(hashBuf);
+            let chk = "";
+            for (let i = 0; i < 4; i++) {
+                chk += CODE_ALPHABET[hashBytes[i] % CODE_ALPHABET.length];
+            }
+            return chk;
+        }
+
+        async function generateAccessCode(daysValid) {
+            const tag = randomTag(4);
+            if (Number(daysValid) <= 0) {
+                const checksum = await computeCodeChecksum(`PERM-${tag}`);
+                return {
+                    code: `ANTHI-PERM-${tag}-${checksum}`,
+                    expiresAt: null,
+                    isPermanent: true
+                };
+            }
+            const expiresAt = addDaysIsoDate(daysValid);
+            const compactDate = expiresAt.replace(/-/g, "");
+            const checksum = await computeCodeChecksum(`${compactDate}-${tag}`);
+            return {
+                code: `ANTHI-${compactDate}-${tag}-${checksum}`,
+                expiresAt,
+                isPermanent: false
+            };
+        }
+
+        function showToast(msg) {
+            const el = document.getElementById("toastEl");
+            el.textContent = msg;
+            el.classList.remove("hidden");
+            clearTimeout(window.__toastTimer);
+            window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+        }
+
+        async function copyText(text, successMsg) {
+            try {
+                await navigator.clipboard.writeText(text);
+                showToast(successMsg || "Copiado al portapapeles");
+            } catch {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                ta.remove();
+                showToast(successMsg || "Copiado al portapapeles");
+            }
+        }
+
+        function showBanner(elId, msg, type = "error") {
+            const el = document.getElementById(elId);
+            if (!msg) {
+                el.classList.add("hidden");
+                el.textContent = "";
+                return;
+            }
+            el.className = `alert-banner ${type}`;
+            el.textContent = msg;
+            el.classList.remove("hidden");
+        }
+
+        function escapeHtml(str) {
+            return String(str || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function formatTimestamp(ts) {
+            if (!ts) return "Reciente";
+            try {
+                const date = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+                return date.toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
+            } catch {
+                return "Reciente";
+            }
+        }
+
+        function computeEffectiveLicenseStatus(lic) {
+            const raw = String(lic.estado || "activo").toLowerCase();
+            if (raw === "revocado") return "revocado";
+            if (raw === "vencido") return "vencido";
+            if (!lic.esPermanente && lic.fechaVencimiento && lic.fechaVencimiento < todayIsoDate()) {
+                return "vencido";
+            }
+            return "activo";
+        }
+
+        function buildWhatsappCodeUrl(code, expiryLabel, recipientLabel) {
+            const greeting = recipientLabel ? `Hola ${recipientLabel}, ` : "Hola, ";
+            const msg = `${greeting}aquí tienes tu Código de Acceso para GPS ANTHI:\n${code}\nVigencia: ${expiryLabel}\nPégalo al abrir la app y pulsa 'Activar acceso'.`;
+            return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        }
+
+        // ============================================================
+        // COMPRESIÓN DE COMPROBANTE NEQUI (SIN REQUERIR STORAGE)
+        // ============================================================
+        function compressImageFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+                reader.onload = () => {
+                    const img = new Image();
+                    img.onerror = () => reject(new Error("Archivo de imagen no válido."));
+                    img.onload = () => {
+                        const maxSide = 720;
+                        let w = img.width;
+                        let h = img.height;
+                        if (w > maxSide || h > maxSide) {
+                            if (w >= h) {
+                                h = Math.round((h * maxSide) / w);
+                                w = maxSide;
+                            } else {
+                                w = Math.round((w * maxSide) / h);
+                                h = maxSide;
+                            }
+                        }
+                        const canvas = document.createElement("canvas");
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext("2d");
+                        ctx.drawImage(img, 0, 0, w, h);
+                        let quality = 0.68;
+                        let dataUrl = canvas.toDataURL("image/jpeg", quality);
+                        while (dataUrl.length > 235000 && quality > 0.3) {
+                            quality -= 0.1;
+                            dataUrl = canvas.toDataURL("image/jpeg", quality);
+                        }
+                        if (dataUrl.length > 245000) {
+                            reject(new Error("La imagen es demasiado pesada. Selecciona una captura más pequeña."));
+                            return;
+                        }
+                        resolve(dataUrl);
+                    };
+                    img.src = reader.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // ============================================================
+        // INICIALIZACIÓN FIREBASE
+        // ============================================================
+        try {
+            app = initializeApp(FIREBASE_CONFIG);
+            auth = getAuth(app);
+            db = getFirestore(app, FIREBASE_CONFIG.projectId ? FIRESTORE_DATABASE_ID : undefined);
+        } catch (err) {
+            showBanner("authNoticeBanner", `Error inicializando Firebase Web: ${err.message}`, "error");
+        }
+
+        // ============================================================
+        // FLUJO DE AUTENTICACIÓN CON GOOGLE
+        // ============================================================
+        async function handleGoogleSignIn() {
+            if (!auth) return;
+            const btn = document.getElementById("googleSignInBtn");
+            btn.disabled = true;
+            showBanner("authNoticeBanner", "", "info");
+
+            const provider = new GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: "select_account" });
+
+            try {
+                await signInWithPopup(auth, provider);
+            } catch (err) {
+                if (err.code === "auth/popup-blocked") {
+                    await signInWithRedirect(auth, provider);
+                    return;
+                }
+                if (err.code === "auth/unauthorized-domain") {
+                    showBanner(
+                        "authNoticeBanner",
+                        `Dominio "${window.location.hostname}" no autorizado en Firebase Auth. Agrégalo en Firebase Console -> Authentication -> Settings -> Authorized domains.`,
+                        "error"
+                    );
+                } else if (err.code !== "auth/popup-closed-by-user" && err.code !== "auth/cancelled-popup-request") {
+                    showBanner("authNoticeBanner", `No se pudo iniciar sesión: ${err.message}`, "error");
+                }
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function handleSignOut() {
+            if (!auth) return;
+            await signOut(auth);
+            showToast("Sesión cerrada");
+        }
+
+        function updateHeaderForUser(user, isAdmin) {
+            const pill = document.getElementById("headerUserPill");
+            const signedOutGate = document.getElementById("signedOutGate");
+            const signedInGate = document.getElementById("signedInGate");
+
+            if (!user) {
+                pill.classList.add("hidden");
+                signedOutGate.classList.remove("hidden");
+                signedInGate.classList.add("hidden");
+                document.getElementById("clientPortal").classList.add("hidden");
+                document.getElementById("adminPortal").classList.add("hidden");
+                return;
+            }
+
+            const email = normalizeEmail(user.email);
+            document.getElementById("headerUserEmail").textContent = email;
+
+            const avatarImg = document.getElementById("headerAvatarImg");
+            const avatarFallback = document.getElementById("headerAvatarFallback");
+            if (user.photoURL) {
+                avatarImg.src = user.photoURL;
+                avatarImg.classList.remove("hidden");
+                avatarFallback.classList.add("hidden");
+            } else {
+                avatarImg.classList.add("hidden");
+                avatarFallback.classList.remove("hidden");
+                avatarFallback.textContent = (user.displayName || email || "U")[0].toUpperCase();
+            }
+
+            const roleChip = document.getElementById("headerRoleChip");
+            roleChip.textContent = isAdmin ? "Admin Maestro" : "Cliente";
+            roleChip.className = `role-chip ${isAdmin ? "admin" : "client"}`;
+
+            pill.classList.remove("hidden");
+            signedOutGate.classList.add("hidden");
+            signedInGate.classList.remove("hidden");
+
+            document.getElementById("signedInSubtitle").textContent = isAdmin
+                ? `Descarga habilitada • Acceso Admin Maestro (${MASTER_CODES[email] || email})`
+                : "Descarga habilitada • Compatible con Android 6.0+ (API 23+)";
+        }
+
+        // ============================================================
+        // FLUJO CLIENTE NORMAL
+        // ============================================================
+        async function loadClientDashboard(user) {
+            const email = normalizeEmail(user.email);
+            document.getElementById("clientPortal").classList.remove("hidden");
+            document.getElementById("adminPortal").classList.add("hidden");
+            document.getElementById("clientEmailLabel").textContent = email;
+
+            const waLink = document.getElementById("whatsappProofLink");
+            waLink.href = `https://wa.me/573209217138?text=${encodeURIComponent(
+                `Hola, envío comprobante de pago Nequi para GPS ANTHI.\nCorreo Google: ${email}\nPlan: ${document.getElementById("proofPlanSelect").value.split("|")[1]}`
+            )}`;
+
+            try {
+                const userRef = doc(db, "usuarios", email);
+                let userSnap = await getDoc(userRef);
+
+                if (!userSnap.exists()) {
+                    await setDoc(userRef, {
+                        email,
+                        uid: user.uid,
+                        estado: "pendiente",
+                        notas: "Registro desde portal web",
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                    });
+                    userSnap = await getDoc(userRef);
+                }
+
+                const data = userSnap.exists() ? userSnap.data() : { estado: "pendiente" };
+                let effectiveStatus = String(data.estado || "pendiente").toLowerCase();
+                let assignedCode = normalizeCode(data.codigoAcceso || "");
+                let expiresAt = data.fechaVencimiento || null;
+                let isPermanent = Boolean(data.esPermanente);
+
+                if (assignedCode) {
+                    try {
+                        const codeSnap = await getDoc(doc(db, "codigos", assignedCode));
+                        if (codeSnap.exists()) {
+                            const codeData = codeSnap.data();
+                            effectiveStatus = computeEffectiveLicenseStatus(codeData);
+                            isPermanent = Boolean(codeData.esPermanente);
+                            expiresAt = codeData.fechaVencimiento || expiresAt;
+                        }
+                    } catch {
+                        // Si no existe doc puntual, se conserva el estado de usuarios/{email}
+                    }
+                } else if (effectiveStatus === "activo" && !isPermanent && expiresAt && expiresAt < todayIsoDate()) {
+                    effectiveStatus = "vencido";
+                }
+
+                const badge = document.getElementById("clientStatusBadge");
+                badge.textContent = effectiveStatus.toUpperCase();
+                badge.className = `status-badge status-${effectiveStatus}`;
+
+                const assignedBox = document.getElementById("clientCodeAssignedBox");
+                const noCodeBox = document.getElementById("clientNoCodeBox");
+
+                if (assignedCode) {
+                    assignedBox.classList.remove("hidden");
+                    noCodeBox.classList.add("hidden");
+                    document.getElementById("clientAssignedCodeText").textContent = assignedCode;
+                    document.getElementById("clientExpiryText").textContent = isPermanent
+                        ? "Vigencia: Permanente (sin vencimiento)"
+                        : (expiresAt ? `Fecha de vencimiento: ${expiresAt}` : "Vigencia activa");
+                } else {
+                    assignedBox.classList.add("hidden");
+                    noCodeBox.classList.remove("hidden");
+                }
+            } catch (err) {
+                showBanner("authNoticeBanner", `Error cargando tu estado: ${err.message}`, "error");
+            }
+
+            await loadClientRequests(user);
+        }
+
+        async function loadClientRequests(user) {
+            const email = normalizeEmail(user.email);
+            const listEl = document.getElementById("clientRequestsList");
+            try {
+                const q = query(
+                    collection(db, "solicitudes_nequi"),
+                    where("uid", "==", user.uid),
+                    where("email", "==", email)
+                );
+                const snap = await getDocs(q);
+                const items = snap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+
+                if (items.length === 0) {
+                    listEl.innerHTML = `<span class="sub-text">Aún no has enviado reportes de pago desde esta cuenta.</span>`;
+                    return;
+                }
+
+                listEl.innerHTML = items.map(item => `
+                    <div class="list-card">
+                        <div class="list-card-top">
+                            <div>
+                                <strong>${escapeHtml(item.planLabel)} (${escapeHtml(item.monto)})</strong>
+                                <div class="sub-text">Ref: ${escapeHtml(item.referencia)} • ${escapeHtml(formatTimestamp(item.createdAt))}</div>
+                            </div>
+                            <span class="status-badge status-${escapeHtml(item.estado)}">${escapeHtml(item.estado)}</span>
+                        </div>
+                        ${item.codigoAsignado ? `
+                            <div class="code-showcase" style="margin:0.25rem 0 0;">
+                                <span class="code-value" style="font-size:0.95rem;">${escapeHtml(item.codigoAsignado)}</span>
+                                <button type="button" class="btn-outline copy-inline-btn" data-code="${escapeHtml(item.codigoAsignado)}">📋 Copiar</button>
+                            </div>
+                        ` : ""}
+                        ${item.adminNota ? `<div class="sub-text">Nota admin: ${escapeHtml(item.adminNota)}</div>` : ""}
+                    </div>
+                `).join("");
+            } catch (err) {
+                listEl.innerHTML = `<span class="sub-text" style="color:var(--red-danger);">No se pudieron consultar tus reportes: ${escapeHtml(err.message)}</span>`;
+            }
+        }
+
+        async function submitNequiProof(e) {
+            e.preventDefault();
+            if (!currentUser) return;
+            const btn = document.getElementById("submitProofBtn");
+            const planRaw = document.getElementById("proofPlanSelect").value.split("|");
+            const duracionDias = Number(planRaw[0]);
+            const planLabel = planRaw[1];
+            const monto = document.getElementById("proofAmountInput").value.trim();
+            const referencia = document.getElementById("proofRefInput").value.trim();
+
+            if (!monto || !referencia) {
+                showBanner("proofSubmitMsg", "Completa el monto y la referencia de pago Nequi.", "error");
+                return;
+            }
+
+            btn.disabled = true;
+            showBanner("proofSubmitMsg", "", "info");
+
+            try {
+                const email = normalizeEmail(currentUser.email);
+                const solId = `sol_${Date.now()}_${randomTag(4)}`;
+                const payload = {
+                    uid: currentUser.uid,
+                    email,
+                    nombre: (currentUser.displayName || "").trim().slice(0, 120),
+                    planLabel,
+                    duracionDias,
+                    monto: monto.slice(0, 40),
+                    referencia: referencia.slice(0, 160),
+                    estado: "pendiente",
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                };
+                if (compressedProofDataUrl) {
+                    payload.comprobanteDataUrl = compressedProofDataUrl;
+                }
+
+                await setDoc(doc(db, "solicitudes_nequi", solId), payload);
+
+                document.getElementById("proofRefInput").value = "";
+                document.getElementById("proofFileInput").value = "";
+                compressedProofDataUrl = "";
+                document.getElementById("proofImagePreviewWrap").classList.add("hidden");
+
+                showBanner("proofSubmitMsg", "¡Comprobante reportado! Un administrador revisará tu pago Nequi y activará tu código.", "success");
+                await loadClientRequests(currentUser);
+            } catch (err) {
+                showBanner("proofSubmitMsg", `Error enviando comprobante: ${err.message}`, "error");
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        // ============================================================
+        // PANEL ADMINISTRADOR TODOPODEROSO
+        // ============================================================
+        async function loadAdminDashboard(user) {
+            const email = normalizeEmail(user.email);
+            document.getElementById("clientPortal").classList.add("hidden");
+            document.getElementById("adminPortal").classList.remove("hidden");
+            document.getElementById("adminEmailLabel").textContent = `${email} (${MASTER_CODES[email] || "Admin"})`;
+            await refreshAdminData();
+        }
+
+        async function refreshAdminData() {
+            if (!db || !currentIsAdmin) return;
+            try {
+                const [usersSnap, codesSnap, reqsSnap] = await Promise.all([
+                    getDocs(collection(db, "usuarios")),
+                    getDocs(collection(db, "codigos")),
+                    getDocs(collection(db, "solicitudes_nequi"))
+                ]);
+
+                adminUsersMap = new Map();
+                usersSnap.docs.forEach(d => {
+                    const u = d.data();
+                    if (u.codigoAcceso) {
+                        adminUsersMap.set(normalizeCode(u.codigoAcceso), u.email || d.id);
+                    }
+                });
+
+                adminLicensesCache = codesSnap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+
+                adminRequestsCache = reqsSnap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+
+                updateAdminStats();
+                renderAdminRequests();
+                renderAdminLicenses();
+            } catch (err) {
+                showBanner("authNoticeBanner", `Error cargando datos de administrador: ${err.message}`, "error");
+            }
+        }
+
+        function updateAdminStats() {
+            const pendingReqs = adminRequestsCache.filter(r => r.estado === "pendiente").length;
+            let activeCodes = 0;
+            let expiredCodes = 0;
+            let revokedCodes = 0;
+
+            adminLicensesCache.forEach(lic => {
+                const eff = computeEffectiveLicenseStatus(lic);
+                if (eff === "activo") activeCodes++;
+                else if (eff === "vencido") expiredCodes++;
+                else if (eff === "revocado") revokedCodes++;
+            });
+
+            document.getElementById("statPendingProofs").textContent = pendingReqs;
+            document.getElementById("tabPendingBadge").textContent = pendingReqs;
+            document.getElementById("statActiveCodes").textContent = activeCodes;
+            document.getElementById("statExpiredCodes").textContent = expiredCodes;
+            document.getElementById("statRevokedCodes").textContent = revokedCodes;
+        }
+
+        async function upsertUsuarioWithCode(rawEmail, code, expiresAt, isPermanent, status, notes) {
+            const cleanEmail = normalizeEmail(rawEmail);
+            if (!cleanEmail || !/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(cleanEmail)) return;
+            const userRef = doc(db, "usuarios", cleanEmail);
+            const snap = await getDoc(userRef);
+
+            if (snap.exists()) {
+                const payload = {
+                    codigoAcceso: code,
+                    estado: status === "revocado" ? "vencido" : status,
+                    esPermanente: isPermanent,
+                    notas: (notes || "").slice(0, 300),
+                    updatedAt: serverTimestamp()
+                };
+                payload.fechaVencimiento = (!isPermanent && expiresAt) ? expiresAt : deleteField();
+                await updateDoc(userRef, payload);
+            } else {
+                const payload = {
+                    email: cleanEmail,
+                    codigoAcceso: code,
+                    estado: status === "revocado" ? "vencido" : status,
+                    esPermanente: isPermanent,
+                    notas: (notes || "Activado desde Panel Admin Web").slice(0, 300),
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                };
+                if (!isPermanent && expiresAt) {
+                    payload.fechaVencimiento = expiresAt;
+                }
+                await setDoc(userRef, payload);
+            }
+        }
+
+        async function handleGenerateCode() {
+            const btn = document.getElementById("generateCodeBtn");
+            const clientEmail = normalizeEmail(document.getElementById("genClientEmailInput").value);
+            btn.disabled = true;
+
+            try {
+                const generated = await generateAccessCode(selectedGenDays);
+                const codePayload = {
+                    codigo: generated.code,
+                    estado: "activo",
+                    duracionLabel: selectedGenLabel,
+                    duracionDias: Number(selectedGenDays),
+                    esPermanente: generated.isPermanent,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                };
+                if (!generated.isPermanent && generated.expiresAt) {
+                    codePayload.fechaVencimiento = generated.expiresAt;
+                }
+
+                await setDoc(doc(db, "codigos", generated.code), codePayload);
+
+                if (clientEmail) {
+                    await upsertUsuarioWithCode(
+                        clientEmail,
+                        generated.code,
+                        generated.expiresAt,
+                        generated.isPermanent,
+                        "activo",
+                        `Código ${selectedGenLabel} generado por ${normalizeEmail(currentUser.email)}`
+                    );
+                }
+
+                const expiryLabel = generated.isPermanent ? "Permanente (sin vencimiento)" : `Vence ${generated.expiresAt}`;
+                document.getElementById("generatedCodeText").textContent = generated.code;
+                document.getElementById("generatedCodeMeta").textContent =
+                    `${selectedGenLabel} • ${expiryLabel}` + (clientEmail ? ` • Vinculado a ${clientEmail}` : "");
+                document.getElementById("whatsappGeneratedCodeLink").href =
+                    buildWhatsappCodeUrl(generated.code, expiryLabel, clientEmail);
+                document.getElementById("generatedCodeResultBox").classList.remove("hidden");
+                document.getElementById("genClientEmailInput").value = "";
+
+                showToast(`Código ${generated.code} generado y guardado`);
+                await refreshAdminData();
+            } catch (err) {
+                showToast(`Error generando código: ${err.message}`);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function renderAdminRequests() {
+            const container = document.getElementById("adminRequestsList");
+            const filtered = adminRequestsCache.filter(r =>
+                currentReqFilter === "all" ? true : r.estado === currentReqFilter
+            );
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<span class="sub-text">No hay solicitudes en la vista "${escapeHtml(currentReqFilter)}".</span>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(req => `
+                <div class="list-card" data-req-id="${escapeHtml(req.id)}">
+                    <div class="list-card-top">
+                        <div style="display:flex; gap:0.85rem; align-items:flex-start;">
+                            ${req.comprobanteDataUrl ? `
+                                <img src="${escapeHtml(req.comprobanteDataUrl)}" class="proof-thumb" alt="Comprobante Nequi" title="Clic para ampliar">
+                            ` : ""}
+                            <div>
+                                <div style="font-weight:800; font-size:0.96rem;">${escapeHtml(req.email)}</div>
+                                <div class="sub-text">
+                                    ${req.nombre ? `${escapeHtml(req.nombre)} • ` : ""}
+                                    Plan: <strong style="color:var(--cyan-accent);">${escapeHtml(req.planLabel)}</strong> (${escapeHtml(req.monto)})
+                                </div>
+                                <div class="sub-text">Ref: <strong>${escapeHtml(req.referencia)}</strong> • ${escapeHtml(formatTimestamp(req.createdAt))}</div>
+                                ${req.codigoAsignado ? `<div class="sub-text" style="color:var(--green-active);">Código asignado: <span class="mono">${escapeHtml(req.codigoAsignado)}</span></div>` : ""}
+                            </div>
+                        </div>
+                        <span class="status-badge status-${escapeHtml(req.estado)}">${escapeHtml(req.estado)}</span>
+                    </div>
+
+                    <div class="list-card-actions">
+                        <select class="form-select req-duration-select" style="width:auto; min-width:155px; padding:0.4rem 0.65rem; font-size:0.82rem;">
+                            <option value="15|15 días" ${Number(req.duracionDias) === 15 ? "selected" : ""}>15 días</option>
+                            <option value="30|1 mes" ${Number(req.duracionDias) === 30 ? "selected" : ""}>1 mes</option>
+                            <option value="60|2 meses" ${Number(req.duracionDias) === 60 ? "selected" : ""}>2 meses</option>
+                            <option value="365|1 año" ${Number(req.duracionDias) === 365 ? "selected" : ""}>1 año</option>
+                            <option value="0|Permanente">Permanente</option>
+                        </select>
+                        <button type="button" class="btn-success req-approve-btn">✅ Aprobar y activar código</button>
+                        <button type="button" class="btn-warn req-pending-btn">⏳ Pendiente</button>
+                        <button type="button" class="btn-danger req-reject-btn">✖ Rechazar</button>
+                        ${req.codigoAsignado ? `
+                            <button type="button" class="btn-outline copy-inline-btn" data-code="${escapeHtml(req.codigoAsignado)}">📋 Copiar</button>
+                        ` : ""}
+                    </div>
+                </div>
+            `).join("");
+        }
+
+        function renderAdminLicenses() {
+            const container = document.getElementById("adminLicensesList");
+            const search = document.getElementById("licenseSearchInput").value.trim().toLowerCase();
+
+            const filtered = adminLicensesCache.filter(lic => {
+                const eff = computeEffectiveLicenseStatus(lic);
+                const linkedEmail = adminUsersMap.get(normalizeCode(lic.codigo)) || "";
+                const matchesFilter = currentLicFilter === "all" || eff === currentLicFilter;
+                const matchesSearch = !search ||
+                    String(lic.codigo || "").toLowerCase().includes(search) ||
+                    linkedEmail.toLowerCase().includes(search) ||
+                    String(lic.duracionLabel || "").toLowerCase().includes(search);
+                return matchesFilter && matchesSearch;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<span class="sub-text">No hay códigos que coincidan con el filtro actual.</span>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(lic => {
+                const eff = computeEffectiveLicenseStatus(lic);
+                const linkedEmail = adminUsersMap.get(normalizeCode(lic.codigo)) || "";
+                const expiryLabel = lic.esPermanente
+                    ? "Permanente (sin vencimiento)"
+                    : (lic.fechaVencimiento || "Sin fecha");
+
+                return `
+                    <div class="list-card" data-code-id="${escapeHtml(lic.codigo)}">
+                        <div class="list-card-top">
+                            <div>
+                                <div class="code-value" style="font-size:0.98rem;">${escapeHtml(lic.codigo)}</div>
+                                <div class="sub-text">
+                                    Duración: <strong>${escapeHtml(lic.duracionLabel || "-")}</strong> • Vence: <strong>${escapeHtml(expiryLabel)}</strong>
+                                </div>
+                                <div class="sub-text">
+                                    Creado: ${escapeHtml(formatTimestamp(lic.createdAt))}
+                                    ${linkedEmail ? ` • Usuario: <strong style="color:var(--text-main);">${escapeHtml(linkedEmail)}</strong>` : ""}
+                                </div>
+                            </div>
+                            <span class="status-badge status-${escapeHtml(eff)}">${escapeHtml(eff)}</span>
+                        </div>
+                        <div class="list-card-actions">
+                            <button type="button" class="btn-outline copy-inline-btn" data-code="${escapeHtml(lic.codigo)}">📋 Copiar</button>
+                            <button type="button" class="btn-success lic-status-btn" data-next="activo">Activar</button>
+                            <button type="button" class="btn-warn lic-status-btn" data-next="vencido">Vencido</button>
+                            <button type="button" class="btn-danger lic-status-btn" data-next="revocado">Revocar</button>
+                            <button type="button" class="btn-ghost-sm lic-delete-btn">Eliminar</button>
+                        </div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        async function handleApproveRequest(reqCard) {
+            const reqId = reqCard.getAttribute("data-req-id");
+            const req = adminRequestsCache.find(r => r.id === reqId);
+            if (!req) return;
+
+            const sel = reqCard.querySelector(".req-duration-select").value.split("|");
+            const days = Number(sel[0]);
+            const label = sel[1];
+
+            try {
+                const generated = await generateAccessCode(days);
+                const codePayload = {
+                    codigo: generated.code,
+                    estado: "activo",
+                    duracionLabel: label,
+                    duracionDias: days,
+                    esPermanente: generated.isPermanent,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp()
+                };
+                if (!generated.isPermanent && generated.expiresAt) {
+                    codePayload.fechaVencimiento = generated.expiresAt;
+                }
+                await setDoc(doc(db, "codigos", generated.code), codePayload);
+
+                await upsertUsuarioWithCode(
+                    req.email,
+                    generated.code,
+                    generated.expiresAt,
+                    generated.isPermanent,
+                    "activo",
+                    `Pago Nequi aprobado (${label}) por ${normalizeEmail(currentUser.email)}`
+                );
+
+                await updateDoc(doc(db, "solicitudes_nequi", req.id), {
+                    estado: "aprobado",
+                    codigoAsignado: generated.code,
+                    adminNota: `Aprobado (${label}) • ${generated.isPermanent ? "Permanente" : "Vence " + generated.expiresAt}`,
+                    updatedAt: serverTimestamp()
+                });
+
+                showToast(`Aprobado: ${generated.code} activado para ${req.email}`);
+                await refreshAdminData();
+            } catch (err) {
+                showToast(`Error aprobando solicitud: ${err.message}`);
+            }
+        }
+
+        async function handleUpdateRequestStatus(reqCard, newEstado) {
+            const reqId = reqCard.getAttribute("data-req-id");
+            const req = adminRequestsCache.find(r => r.id === reqId);
+            if (!req) return;
+
+            try {
+                await updateDoc(doc(db, "solicitudes_nequi", req.id), {
+                    estado: newEstado,
+                    adminNota: newEstado === "rechazado"
+                        ? "Comprobante no verificado / rechazado por administrador"
+                        : "Marcado nuevamente como pendiente",
+                    updatedAt: serverTimestamp()
+                });
+                showToast(`Solicitud marcada como ${newEstado}`);
+                await refreshAdminData();
+            } catch (err) {
+                showToast(`Error actualizando solicitud: ${err.message}`);
+            }
+        }
+
+        async function handleUpdateLicenseStatus(codeId, nextStatus) {
+            const lic = adminLicensesCache.find(c => c.codigo === codeId);
+            if (!lic) return;
+            try {
+                await updateDoc(doc(db, "codigos", codeId), {
+                    estado: nextStatus,
+                    updatedAt: serverTimestamp()
+                });
+                const linkedEmail = adminUsersMap.get(normalizeCode(codeId));
+                if (linkedEmail) {
+                    await upsertUsuarioWithCode(
+                        linkedEmail,
+                        codeId,
+                        lic.fechaVencimiento || null,
+                        Boolean(lic.esPermanente),
+                        nextStatus,
+                        `Estado actualizado a ${nextStatus} por ${normalizeEmail(currentUser.email)}`
+                    );
+                }
+                showToast(`Código ${codeId} -> ${nextStatus}`);
+                await refreshAdminData();
+            } catch (err) {
+                showToast(`Error actualizando licencia: ${err.message}`);
+            }
+        }
+
+        async function handleDeleteLicense(codeId) {
+            try {
+                await deleteDoc(doc(db, "codigos", codeId));
+                showToast(`Código ${codeId} eliminado`);
+                await refreshAdminData();
+            } catch (err) {
+                showToast(`Error eliminando código: ${err.message}`);
+            }
+        }
+
+        // ============================================================
+        // EVENTOS DE INTERFAZ
+        // ============================================================
+        document.getElementById("googleSignInBtn").addEventListener("click", handleGoogleSignIn);
+        document.getElementById("signOutBtn").addEventListener("click", handleSignOut);
+        document.getElementById("copyNequiBtn").addEventListener("click", () => copyText("3209217138", "Número Nequi 3209217138 copiado"));
+        document.getElementById("copyClientCodeBtn").addEventListener("click", () => {
+            const c = document.getElementById("clientAssignedCodeText").textContent;
+            if (c) copyText(c, `Código ${c} copiado`);
+        });
+        document.getElementById("copyGeneratedCodeBtn").addEventListener("click", () => {
+            const c = document.getElementById("generatedCodeText").textContent;
+            if (c) copyText(c, `Código ${c} copiado`);
+        });
+
+        document.querySelectorAll(".copy-master-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const c = btn.getAttribute("data-code");
+                copyText(c, `Código maestro ${c} copiado`);
+            });
+        });
+
+        document.getElementById("proofPlanSelect").addEventListener("change", (e) => {
+            const parts = e.target.value.split("|");
+            if (parts[2]) {
+                document.getElementById("proofAmountInput").value = parts[2];
+            }
+        });
+
+        document.getElementById("proofFileInput").addEventListener("change", async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                compressedProofDataUrl = await compressImageFile(file);
+                document.getElementById("proofImagePreview").src = compressedProofDataUrl;
+                document.getElementById("proofImagePreviewWrap").classList.remove("hidden");
+                showBanner("proofSubmitMsg", "", "info");
+            } catch (err) {
+                compressedProofDataUrl = "";
+                showBanner("proofSubmitMsg", err.message, "error");
+            }
+        });
+
+        document.getElementById("clearProofImageBtn").addEventListener("click", () => {
+            compressedProofDataUrl = "";
+            document.getElementById("proofFileInput").value = "";
+            document.getElementById("proofImagePreviewWrap").classList.add("hidden");
+        });
+
+        document.getElementById("nequiProofForm").addEventListener("submit", submitNequiProof);
+        document.getElementById("generateCodeBtn").addEventListener("click", handleGenerateCode);
+        document.getElementById("licenseSearchInput").addEventListener("input", renderAdminLicenses);
+
+        document.querySelectorAll("#genDurationPills .duration-pill").forEach(pill => {
+            pill.addEventListener("click", () => {
+                document.querySelectorAll("#genDurationPills .duration-pill").forEach(p => p.classList.remove("active"));
+                pill.classList.add("active");
+                selectedGenDays = Number(pill.getAttribute("data-days"));
+                selectedGenLabel = pill.getAttribute("data-label");
+            });
+        });
+
+        document.querySelectorAll(".admin-tab").forEach(tab => {
+            tab.addEventListener("click", () => {
+                const target = tab.getAttribute("data-admin-tab");
+                document.querySelectorAll(".admin-tab").forEach(t => t.classList.remove("active"));
+                tab.classList.add("active");
+                document.getElementById("adminTabGenerator").classList.toggle("hidden", target !== "generator");
+                document.getElementById("adminTabRequests").classList.toggle("hidden", target !== "requests");
+                document.getElementById("adminTabLicenses").classList.toggle("hidden", target !== "licenses");
+            });
+        });
+
+        document.querySelectorAll("#requestsFilterPills .duration-pill").forEach(pill => {
+            pill.addEventListener("click", () => {
+                document.querySelectorAll("#requestsFilterPills .duration-pill").forEach(p => p.classList.remove("active"));
+                pill.classList.add("active");
+                currentReqFilter = pill.getAttribute("data-req-filter");
+                renderAdminRequests();
+            });
+        });
+
+        document.querySelectorAll("#licensesFilterPills .duration-pill").forEach(pill => {
+            pill.addEventListener("click", () => {
+                document.querySelectorAll("#licensesFilterPills .duration-pill").forEach(p => p.classList.remove("active"));
+                pill.classList.add("active");
+                currentLicFilter = pill.getAttribute("data-lic-filter");
+                renderAdminLicenses();
+            });
+        });
+
+        document.body.addEventListener("click", (e) => {
+            const copyBtn = e.target.closest(".copy-inline-btn");
+            if (copyBtn) {
+                const code = copyBtn.getAttribute("data-code");
+                copyText(code, `Código ${code} copiado`);
+                return;
+            }
+
+            const thumb = e.target.closest(".proof-thumb");
+            if (thumb) {
+                document.getElementById("lightboxImg").src = thumb.src;
+                document.getElementById("imageLightbox").classList.remove("hidden");
+                return;
+            }
+
+            const approveBtn = e.target.closest(".req-approve-btn");
+            if (approveBtn) {
+                handleApproveRequest(approveBtn.closest("[data-req-id]"));
+                return;
+            }
+
+            const pendingBtn = e.target.closest(".req-pending-btn");
+            if (pendingBtn) {
+                handleUpdateRequestStatus(pendingBtn.closest("[data-req-id]"), "pendiente");
+                return;
+            }
+
+            const rejectBtn = e.target.closest(".req-reject-btn");
+            if (rejectBtn) {
+                handleUpdateRequestStatus(rejectBtn.closest("[data-req-id]"), "rechazado");
+                return;
+            }
+
+            const licBtn = e.target.closest(".lic-status-btn");
+            if (licBtn) {
+                const card = licBtn.closest("[data-code-id]");
+                handleUpdateLicenseStatus(card.getAttribute("data-code-id"), licBtn.getAttribute("data-next"));
+                return;
+            }
+
+            const delBtn = e.target.closest(".lic-delete-btn");
+            if (delBtn) {
+                const card = delBtn.closest("[data-code-id]");
+                handleDeleteLicense(card.getAttribute("data-code-id"));
+            }
+        });
+
+        document.getElementById("imageLightbox").addEventListener("click", () => {
+            document.getElementById("imageLightbox").classList.add("hidden");
+        });
+
+        // ============================================================
+        // LISTENER DE SESIÓN FIREBASE AUTH
+        // ============================================================
+        if (auth) {
+            getRedirectResult(auth).catch(() => {});
+            onAuthStateChanged(auth, async (user) => {
+                currentUser = user;
+                if (!user) {
+                    currentIsAdmin = false;
+                    updateHeaderForUser(null, false);
+                    return;
+                }
+                const email = normalizeEmail(user.email);
+                currentIsAdmin = ADMIN_EMAILS.includes(email);
+                updateHeaderForUser(user, currentIsAdmin);
+                showBanner("authNoticeBanner", "", "info");
+                if (currentIsAdmin) {
+                    await loadAdminDashboard(user);
+                } else {
+                    await loadClientDashboard(user);
+                }
+            });
+        }
+    </script>
 </body>
 </html>

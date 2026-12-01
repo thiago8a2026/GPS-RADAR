@@ -33,7 +33,18 @@ service cloud.firestore {
 
     function isAdmin() {
       return hasVerifiedEmail() &&
-             normalizedAuthEmail() in ['faoj2013@gmail.com', 'gafarovargas@gmail.com'];
+             normalizedAuthEmail() in [
+               'faoj2013@gmail.com',
+               'gafarovargas@gmail.com',
+               'anthi.master3@gmail.com'
+             ];
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 4 &&
+             id.size() <= 80 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidEmailDocId(id) {
@@ -44,6 +55,19 @@ service cloud.firestore {
              id.matches('^[^@\\s/]+@[^@\\s/]+\\.[^@\\s/]+$');
     }
 
+    function isValidCodeDocId(id) {
+      return id is string &&
+             id.size() >= 8 &&
+             id.size() <= 40 &&
+             id.matches('^ANTHI-[A-Z0-9\\-]+$');
+    }
+
+    function isValidIsoDateStr(value) {
+      return value is string &&
+             value.size() == 10 &&
+             value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
     function isValidUsuario(data, emailId) {
       return data.email is string &&
              data.email.size() >= 3 &&
@@ -52,8 +76,62 @@ service cloud.firestore {
              data.estado is string &&
              data.estado in ['activo', 'pendiente', 'vencido'] &&
              (!('uid' in data) || (data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128)) &&
-             (!('fechaVencimiento' in data) || (data.fechaVencimiento is string && data.fechaVencimiento.size() == 10 && data.fechaVencimiento.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
+             (!('codigoAcceso' in data) || (data.codigoAcceso is string && data.codigoAcceso.size() <= 40)) &&
+             (!('esPermanente' in data) || data.esPermanente is bool) &&
+             (!('fechaVencimiento' in data) || isValidIsoDateStr(data.fechaVencimiento)) &&
              (!('notas' in data) || (data.notas is string && data.notas.size() <= 300)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCodigo(data, codeId) {
+      return data.codigo is string &&
+             data.codigo == codeId &&
+             data.estado is string &&
+             data.estado in ['activo', 'vencido', 'revocado'] &&
+             data.duracionLabel is string &&
+             data.duracionLabel.size() >= 1 &&
+             data.duracionLabel.size() <= 40 &&
+             data.duracionDias is int &&
+             data.duracionDias >= 0 &&
+             data.duracionDias <= 3650 &&
+             data.esPermanente is bool &&
+             (!('fechaVencimiento' in data) || isValidIsoDateStr(data.fechaVencimiento)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSolicitudNequi(data) {
+      return data.uid is string &&
+             data.uid.size() >= 1 &&
+             data.uid.size() <= 128 &&
+             isValidEmailDocId(data.email) &&
+             (!('nombre' in data) || (data.nombre is string && data.nombre.size() <= 120)) &&
+             data.planLabel is string &&
+             data.planLabel.size() >= 1 &&
+             data.planLabel.size() <= 40 &&
+             data.duracionDias is int &&
+             data.duracionDias >= 1 &&
+             data.duracionDias <= 3650 &&
+             data.monto is string &&
+             data.monto.size() >= 1 &&
+             data.monto.size() <= 40 &&
+             data.referencia is string &&
+             data.referencia.size() >= 1 &&
+             data.referencia.size() <= 160 &&
+             (!('comprobanteDataUrl' in data) || (
+               data.comprobanteDataUrl is string &&
+               data.comprobanteDataUrl.size() <= 250000 &&
+               data.comprobanteDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+             )) &&
+             data.estado is string &&
+             data.estado in ['pendiente', 'aprobado', 'rechazado'] &&
+             (!('codigoAsignado' in data) || (data.codigoAsignado is string && data.codigoAsignado.size() <= 40)) &&
+             (!('adminNota' in data) || (data.adminNota is string && data.adminNota.size() <= 300)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -72,7 +150,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidEmailDocId(emailId) &&
                        incoming().keys().hasAll(['email', 'estado', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['email', 'uid', 'estado', 'fechaVencimiento', 'notas', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'uid', 'codigoAcceso', 'estado', 'fechaVencimiento', 'esPermanente', 'notas', 'createdAt', 'updatedAt']) &&
                        isValidUsuario(incoming(), emailId) && (
                          isAdmin() ||
                          (
@@ -81,20 +159,82 @@ service cloud.firestore {
                            'uid' in incoming() &&
                            incoming().uid == request.auth.uid &&
                            incoming().estado == 'pendiente' &&
-                           !('fechaVencimiento' in incoming())
+                           !('fechaVencimiento' in incoming()) &&
+                           !('codigoAcceso' in incoming()) &&
+                           !('esPermanente' in incoming())
                          )
                        );
 
       allow update: if isSignedIn() &&
                        isValidEmailDocId(emailId) &&
                        incoming().keys().hasAll(['email', 'estado', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['email', 'uid', 'estado', 'fechaVencimiento', 'notas', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'uid', 'codigoAcceso', 'estado', 'fechaVencimiento', 'esPermanente', 'notas', 'createdAt', 'updatedAt']) &&
                        isValidUsuario(incoming(), emailId) &&
                        incoming().email == existing().email &&
                        incoming().createdAt == existing().createdAt &&
                        isAdmin();
 
       allow delete: if isAdmin() && isValidEmailDocId(emailId);
+    }
+
+    // --- Collection: codigos/{codeId} (Sin PII; validación puntual en APK y gestión Admin) ---
+    match /codigos/{codeId} {
+      allow get: if isValidCodeDocId(codeId);
+
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidCodeDocId(codeId) &&
+                       incoming().keys().hasAll(['codigo', 'estado', 'duracionLabel', 'duracionDias', 'esPermanente', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['codigo', 'estado', 'duracionLabel', 'duracionDias', 'esPermanente', 'fechaVencimiento', 'createdAt', 'updatedAt']) &&
+                       isValidCodigo(incoming(), codeId);
+
+      allow update: if isAdmin() &&
+                       isValidCodeDocId(codeId) &&
+                       incoming().keys().hasAll(['codigo', 'estado', 'duracionLabel', 'duracionDias', 'esPermanente', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['codigo', 'estado', 'duracionLabel', 'duracionDias', 'esPermanente', 'fechaVencimiento', 'createdAt', 'updatedAt']) &&
+                       isValidCodigo(incoming(), codeId) &&
+                       incoming().codigo == existing().codigo &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidCodeDocId(codeId);
+    }
+
+    // --- Collection: solicitudes_nequi/{solicitudId} ---
+    match /solicitudes_nequi/{solicitudId} {
+      allow get: if isValidId(solicitudId) && (
+        isAdmin() ||
+        (hasVerifiedEmail() && existing().uid == request.auth.uid && existing().email == normalizedAuthEmail())
+      );
+
+      allow list: if isAdmin() || (
+        hasVerifiedEmail() &&
+        resource.data.uid == request.auth.uid &&
+        resource.data.email == normalizedAuthEmail()
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(solicitudId) &&
+                       hasVerifiedEmail() &&
+                       incoming().keys().hasAll(['uid', 'email', 'planLabel', 'duracionDias', 'monto', 'referencia', 'estado', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'nombre', 'planLabel', 'duracionDias', 'monto', 'referencia', 'comprobanteDataUrl', 'estado', 'codigoAsignado', 'adminNota', 'createdAt', 'updatedAt']) &&
+                       isValidSolicitudNequi(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().email == normalizedAuthEmail() &&
+                       incoming().estado == 'pendiente' &&
+                       !('codigoAsignado' in incoming()) &&
+                       !('adminNota' in incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(solicitudId) &&
+                       incoming().keys().hasAll(['uid', 'email', 'planLabel', 'duracionDias', 'monto', 'referencia', 'estado', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'nombre', 'planLabel', 'duracionDias', 'monto', 'referencia', 'comprobanteDataUrl', 'estado', 'codigoAsignado', 'adminNota', 'createdAt', 'updatedAt']) &&
+                       isValidSolicitudNequi(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(solicitudId);
     }
   }
 }

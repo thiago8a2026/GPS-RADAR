@@ -16,7 +16,8 @@ enum class SubscriptionAccessStatus(
 ) {
     ACTIVO("activo", "Activo"),
     PENDIENTE("pendiente", "Pendiente"),
-    VENCIDO("vencido", "Vencido");
+    VENCIDO("vencido", "Vencido"),
+    REVOCADO("revocado", "Revocado");
 
     companion object {
         fun fromString(raw: String?): SubscriptionAccessStatus {
@@ -24,6 +25,7 @@ enum class SubscriptionAccessStatus(
             return when (normalized) {
                 "activo", "active" -> ACTIVO
                 "vencido", "expired", "expirado" -> VENCIDO
+                "revocado", "revoked" -> REVOCADO
                 else -> PENDIENTE
             }
         }
@@ -97,21 +99,63 @@ data class UsuarioFirestoreDto(
     val estado: String = SubscriptionAccessStatus.PENDIENTE.firestoreValue,
     val fechaVencimiento: String? = null,
     val expiresAt: String? = null,
+    val esPermanente: Boolean = false,
     val notas: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun toDomainRecord(): UserAccessRecord {
         val resolvedEmail = AccessConfig.normalizeEmail(email.ifBlank { id })
-        val resolvedExpiry = fechaVencimiento?.trim()?.takeIf { it.isNotEmpty() }
-            ?: expiresAt?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedExpiry = if (esPermanente) {
+            null
+        } else {
+            fechaVencimiento?.trim()?.takeIf { it.isNotEmpty() }
+                ?: expiresAt?.trim()?.takeIf { it.isNotEmpty() }
+        }
         return UserAccessRecord(
             email = resolvedEmail,
             uid = uid.trim(),
             accessCode = AccessConfig.normalizeCode(codigoAcceso),
             rawStatus = SubscriptionAccessStatus.fromString(estado),
             expiresAt = resolvedExpiry,
+            permanent = esPermanente,
             notes = notas.trim(),
+            createdAt = createdAt,
+            updatedAt = updatedAt
+        )
+    }
+}
+
+/**
+ * Modelo Firestore 1:1 con la colección `codigos/{codeId}` (sin PII) para validación en APK y web.
+ */
+@Keep
+@IgnoreExtraProperties
+data class CodigoFirestoreDto(
+    @DocumentId val id: String = "",
+    val codigo: String = "",
+    val estado: String = SubscriptionAccessStatus.PENDIENTE.firestoreValue,
+    val duracionLabel: String = "",
+    val duracionDias: Int = 0,
+    val esPermanente: Boolean = false,
+    val fechaVencimiento: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toDomainRecord(): UserAccessRecord {
+        val cleanCode = AccessConfig.normalizeCode(codigo.ifBlank { id })
+        val cleanExpiry = if (esPermanente) {
+            null
+        } else {
+            fechaVencimiento?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        return UserAccessRecord(
+            email = cleanCode,
+            accessCode = cleanCode,
+            rawStatus = SubscriptionAccessStatus.fromString(estado),
+            expiresAt = cleanExpiry,
+            permanent = esPermanente,
+            notes = duracionLabel.trim(),
             createdAt = createdAt,
             updatedAt = updatedAt
         )
@@ -124,16 +168,18 @@ data class UserAccessRecord(
     val accessCode: String = "",
     val rawStatus: SubscriptionAccessStatus,
     val expiresAt: String? = null,
+    val permanent: Boolean = false,
     val notes: String = "",
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
     fun effectiveStatus(todayIso: String = AccessDateHelper.todayIsoDate()): SubscriptionAccessStatus {
         return when (rawStatus) {
+            SubscriptionAccessStatus.REVOCADO -> SubscriptionAccessStatus.REVOCADO
             SubscriptionAccessStatus.VENCIDO -> SubscriptionAccessStatus.VENCIDO
             SubscriptionAccessStatus.PENDIENTE -> SubscriptionAccessStatus.PENDIENTE
             SubscriptionAccessStatus.ACTIVO -> {
-                if (AccessDateHelper.isExpiredDate(expiresAt, todayIso)) {
+                if (!permanent && AccessDateHelper.isExpiredDate(expiresAt, todayIso)) {
                     SubscriptionAccessStatus.VENCIDO
                 } else {
                     SubscriptionAccessStatus.ACTIVO

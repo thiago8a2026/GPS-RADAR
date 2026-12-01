@@ -106,7 +106,8 @@ fun AdminUsersModal(
             AdminUserFilter.ALL -> true
             AdminUserFilter.ACTIVE -> effective == SubscriptionAccessStatus.ACTIVO
             AdminUserFilter.PENDING -> effective == SubscriptionAccessStatus.PENDIENTE
-            AdminUserFilter.EXPIRED -> effective == SubscriptionAccessStatus.VENCIDO
+            AdminUserFilter.EXPIRED -> effective == SubscriptionAccessStatus.VENCIDO ||
+                effective == SubscriptionAccessStatus.REVOCADO
         }
         matchesQuery && matchesFilter
     }
@@ -267,11 +268,17 @@ fun AdminUsersModal(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf(7, 30, 90).forEach { days ->
+                            listOf(
+                                15 to "+15d",
+                                30 to "1m",
+                                60 to "2m",
+                                365 to "1a",
+                                0 to "Perm"
+                            ).forEach { (days, label) ->
                                 FilledTonalButton(
                                     onClick = { onQuickGenerateDays(days) },
                                     enabled = !uiState.isSavingAdminChange,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                                     colors = ButtonDefaults.filledTonalButtonColors(
                                         containerColor = CardSurface,
                                         contentColor = CyberCyan
@@ -281,7 +288,7 @@ fun AdminUsersModal(
                                         .heightIn(min = 42.dp)
                                         .testTag("btn_quick_gen_${days}d")
                                 ) {
-                                    Text("+${days}d", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
 
@@ -613,10 +620,14 @@ private fun AdminUserRow(
                 )
             }
 
-            val expiryInfo = buildString {
-                append("Vence: ${user.expiresAt ?: "Sin fecha"}")
-                if (daysLeft != null) {
-                    append(if (daysLeft >= 0) " ($daysLeft días)" else " (hace ${-daysLeft} días)")
+            val expiryInfo = if (user.permanent) {
+                "Vigencia: Permanente (sin vencimiento)"
+            } else {
+                buildString {
+                    append("Vence: ${user.expiresAt ?: "Sin fecha"}")
+                    if (daysLeft != null) {
+                        append(if (daysLeft >= 0) " ($daysLeft días)" else " (hace ${-daysLeft} días)")
+                    }
                 }
             }
             Text(
@@ -700,5 +711,6 @@ private fun shareCodeViaWhatsApp(
 private fun statusColor(status: SubscriptionAccessStatus) = when (status) {
     SubscriptionAccessStatus.ACTIVO -> ActiveGreen
     SubscriptionAccessStatus.PENDIENTE -> WarningAmber
-    SubscriptionAccessStatus.VENCIDO -> CriticalRed
+    SubscriptionAccessStatus.VENCIDO,
+    SubscriptionAccessStatus.REVOCADO -> CriticalRed
 }

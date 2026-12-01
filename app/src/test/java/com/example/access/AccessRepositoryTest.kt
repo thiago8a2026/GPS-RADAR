@@ -43,12 +43,20 @@ class AccessRepositoryTest {
             record = null,
             todayIso = "2026-11-30"
         )
+        val admin3 = UserAccessRepository.evaluateRecord(
+            rawEmail = AccessConfig.MASTER_ADMIN_EMAIL_3,
+            record = null,
+            todayIso = "2026-11-30"
+        )
 
         assertTrue(admin1 is AccessSessionState.AdminAuthorized)
         assertEquals("faoj2013@gmail.com", (admin1 as AccessSessionState.AdminAuthorized).email)
 
         assertTrue(admin2 is AccessSessionState.AdminAuthorized)
         assertEquals("gafarovargas@gmail.com", (admin2 as AccessSessionState.AdminAuthorized).email)
+
+        assertTrue(admin3 is AccessSessionState.AdminAuthorized)
+        assertEquals(AccessConfig.MASTER_ADMIN_EMAIL_3, (admin3 as AccessSessionState.AdminAuthorized).email)
     }
 
     @Test
@@ -86,6 +94,65 @@ class AccessRepositoryTest {
     }
 
     @Test
+    fun `permanent client code validates without expiration`() {
+        val permCode = AccessCodeCodec.generatePermanentClientCode(tag = "VIP9")
+        assertTrue(permCode.startsWith("ANTHI-PERM-VIP9-"))
+
+        val parsed = AccessCodeCodec.parseAndValidate(permCode, todayIso = "2035-05-01")
+        assertTrue(parsed is ParsedAccessCode.Client)
+        val client = parsed as ParsedAccessCode.Client
+        assertTrue(client.isPermanent)
+        assertFalse(client.isExpired)
+        assertNull(client.expiresAtIso)
+    }
+
+    @Test
+    fun `cloud codigo dto evaluates activo, permanente, vencido, and revocado properly`() {
+        val activeDto = CodigoFirestoreDto(
+            id = "ANTHI-20270115-VIP1-AAAA",
+            codigo = "ANTHI-20270115-VIP1-AAAA",
+            estado = "activo",
+            duracionLabel = "1 mes",
+            duracionDias = 30,
+            esPermanente = false,
+            fechaVencimiento = "2027-01-15"
+        )
+        val activeState = UserAccessRepository.evaluateCodeRecord(
+            rawCode = activeDto.codigo,
+            record = activeDto.toDomainRecord(),
+            todayIso = "2026-12-01"
+        )
+        assertTrue(activeState is AccessSessionState.ClientAuthorized)
+        assertEquals("2027-01-15", (activeState as AccessSessionState.ClientAuthorized).expiresAt)
+
+        val revokedDto = activeDto.copy(estado = "revocado")
+        val revokedState = UserAccessRepository.evaluateCodeRecord(
+            rawCode = revokedDto.codigo,
+            record = revokedDto.toDomainRecord(),
+            todayIso = "2026-12-01"
+        )
+        assertTrue(revokedState is AccessSessionState.ClientBlocked)
+        assertEquals(SubscriptionAccessStatus.REVOCADO, (revokedState as AccessSessionState.ClientBlocked).status)
+
+        val permDto = CodigoFirestoreDto(
+            id = "ANTHI-PERM-VIP1-BBBB",
+            codigo = "ANTHI-PERM-VIP1-BBBB",
+            estado = "activo",
+            duracionLabel = "Permanente",
+            duracionDias = 0,
+            esPermanente = true,
+            fechaVencimiento = null
+        )
+        val permState = UserAccessRepository.evaluateCodeRecord(
+            rawCode = permDto.codigo,
+            record = permDto.toDomainRecord(),
+            todayIso = "2035-01-01"
+        )
+        assertTrue(permState is AccessSessionState.ClientAuthorized)
+        assertNull((permState as AccessSessionState.ClientAuthorized).expiresAt)
+    }
+
+    @Test
     fun `access viewModel persists activation across relaunches and clears cleanly on sign out`() = runTest {
         val fakeStore = InMemoryAccessStore()
         var spoofingStoppedCount = 0
@@ -107,7 +174,6 @@ class AccessRepositoryTest {
         assertTrue(firstLaunchVm.uiState.value.isAccessGranted)
         assertTrue(firstLaunchVm.uiState.value.session is AccessSessionState.ClientAuthorized)
 
-        // Simular reapertura de la app: entra directo al mapa sin pedir código
         val relaunchVm = AccessViewModel(
             repository = repo,
             localStore = fakeStore,
@@ -117,7 +183,6 @@ class AccessRepositoryTest {
         assertTrue(relaunchVm.uiState.value.isAccessGranted)
         assertTrue(relaunchVm.uiState.value.session is AccessSessionState.ClientAuthorized)
 
-        // Simular reapertura con código vencido: bloquea y detiene simulación
         val expiredLaunchVm = AccessViewModel(
             repository = repo,
             localStore = fakeStore,
@@ -132,7 +197,6 @@ class AccessRepositoryTest {
         )
         assertTrue(spoofingStoppedCount >= 1)
 
-        // Cambiar / cerrar código limpia la activación local
         expiredLaunchVm.signOutOrChangeCode()
         assertNull(fakeStore.loadSavedActivation())
         assertTrue(expiredLaunchVm.uiState.value.session is AccessSessionState.Unactivated)

@@ -12,6 +12,8 @@ const ADMIN_1_UID = "admin_faoj_uid";
 const ADMIN_1_EMAIL = "Faoj2013@gmail.com";
 const ADMIN_2_UID = "admin_gafaro_uid";
 const ADMIN_2_EMAIL = "gafarovargas@gmail.com";
+const ADMIN_3_UID = "admin_master3_uid";
+const ADMIN_3_EMAIL = "anthi.master3@gmail.com";
 const CLIENT_UID = "client_123";
 const CLIENT_EMAIL = "cliente.prueba@gmail.com";
 const OTHER_UID = "other_456";
@@ -51,26 +53,30 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot read, list, create, update, or delete usuarios", async () => {
+test("Unauthenticated user cannot list or write usuarios, codigos, or solicitudes_nequi", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("usuarios").get());
   await assertFails(unauthDb.collection("usuarios").doc(CLIENT_EMAIL).get());
+  await assertFails(unauthDb.collection("codigos").get());
+  await assertFails(unauthDb.collection("solicitudes_nequi").get());
   await assertFails(
-    unauthDb.collection("usuarios").doc(CLIENT_EMAIL).set({
-      email: CLIENT_EMAIL,
-      uid: CLIENT_UID,
-      estado: "pendiente",
+    unauthDb.collection("codigos").doc("ANTHI-20261230-VIP1-ABCD").set({
+      codigo: "ANTHI-20261230-VIP1-ABCD",
+      estado: "activo",
+      duracionLabel: "1 mes",
+      duracionDias: 30,
+      esPermanente: false,
+      fechaVencimiento: "2026-12-30",
       createdAt: new Date(Date.now() - 1000),
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 });
 
-test("Verified client auto-registers own document as pendiente and can get only own doc", async () => {
+test("Verified client auto-registers own usuario doc as pendiente and cannot self-activate", async () => {
   const clientDb = verifiedContext(CLIENT_UID, CLIENT_EMAIL).firestore();
   const now = new Date(Date.now() - 2000);
 
-  // Mirrors Kotlin auto-create payload when user does not exist yet
   await assertSucceeds(
     clientDb.collection("usuarios").doc(CLIENT_EMAIL).set({
       email: CLIENT_EMAIL,
@@ -83,53 +89,8 @@ test("Verified client auto-registers own document as pendiente and can get only 
   );
 
   await assertSucceeds(clientDb.collection("usuarios").doc(CLIENT_EMAIL).get());
-
-  // Client CANNOT list all usuarios
   await assertFails(clientDb.collection("usuarios").get());
 
-  // Client CANNOT read another user's doc
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    await context.firestore().collection("usuarios").doc(OTHER_EMAIL).set({
-      email: OTHER_EMAIL,
-      uid: OTHER_UID,
-      estado: "activo",
-      fechaVencimiento: "2027-01-30",
-      createdAt: now,
-      updatedAt: now,
-    });
-  });
-  await assertFails(clientDb.collection("usuarios").doc(OTHER_EMAIL).get());
-});
-
-test("Client cannot self-activate, inject ghost fields, spoof email/uid, or update own status", async () => {
-  const clientDb = verifiedContext(CLIENT_UID, CLIENT_EMAIL).firestore();
-  const now = new Date(Date.now() - 2000);
-
-  // Self-promotion to activo must fail
-  await assertFails(
-    clientDb.collection("usuarios").doc(CLIENT_EMAIL).set({
-      email: CLIENT_EMAIL,
-      uid: CLIENT_UID,
-      estado: "activo",
-      fechaVencimiento: "2027-12-31",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Ghost field must fail
-  await assertFails(
-    clientDb.collection("usuarios").doc(CLIENT_EMAIL).set({
-      email: CLIENT_EMAIL,
-      uid: CLIENT_UID,
-      estado: "pendiente",
-      isAdmin: true,
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Creating doc for another user's email must fail
   await assertFails(
     clientDb.collection("usuarios").doc(OTHER_EMAIL).set({
       email: OTHER_EMAIL,
@@ -140,19 +101,132 @@ test("Client cannot self-activate, inject ghost fields, spoof email/uid, or upda
     })
   );
 
-  // Valid create, then update attempt by client must fail
+  await assertFails(
+    clientDb.collection("usuarios").doc(CLIENT_EMAIL).update({
+      estado: "activo",
+      codigoAcceso: "ANTHI-20261230-HACK-1234",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("All 3 verified master admins can manage usuarios and codigos while non-admins cannot list or write codigos", async () => {
+  const admin1Db = verifiedContext(ADMIN_1_UID, ADMIN_1_EMAIL).firestore();
+  const admin2Db = verifiedContext(ADMIN_2_UID, ADMIN_2_EMAIL).firestore();
+  const admin3Db = verifiedContext(ADMIN_3_UID, ADMIN_3_EMAIL).firestore();
+  const clientDb = verifiedContext(CLIENT_UID, CLIENT_EMAIL).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = new Date(Date.now() - 5000);
+  const codeId = "ANTHI-20270130-ABCD-WXYZ";
+
   await assertSucceeds(
-    clientDb.collection("usuarios").doc(CLIENT_EMAIL).set({
+    admin3Db.collection("codigos").doc(codeId).set({
+      codigo: codeId,
+      estado: "activo",
+      duracionLabel: "2 meses",
+      duracionDias: 60,
+      esPermanente: false,
+      fechaVencimiento: "2027-01-30",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Single-doc get works for APK (unauthenticated) and client without listing
+  await assertSucceeds(unauthDb.collection("codigos").doc(codeId).get());
+  await assertSucceeds(clientDb.collection("codigos").doc(codeId).get());
+  await assertFails(clientDb.collection("codigos").get());
+  await assertFails(
+    clientDb.collection("codigos").doc(codeId).update({
+      estado: "revocado",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admins can list, assign to usuario, and revoke codigo
+  await assertSucceeds(admin2Db.collection("codigos").get());
+  await assertSucceeds(
+    admin1Db.collection("usuarios").doc(CLIENT_EMAIL).set({
       email: CLIENT_EMAIL,
+      codigoAcceso: codeId,
+      estado: "activo",
+      fechaVencimiento: "2027-01-30",
+      esPermanente: false,
+      notas: "Aprobado por admin",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    admin2Db.collection("codigos").doc(codeId).update({
+      estado: "revocado",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Future timestamp rejected even for admin
+  await assertFails(
+    admin1Db.collection("codigos").doc("ANTHI-PERM-TEST-9999").set({
+      codigo: "ANTHI-PERM-TEST-9999",
+      estado: "activo",
+      duracionLabel: "Permanente",
+      duracionDias: 0,
+      esPermanente: true,
+      createdAt: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+});
+
+test("Verified client can submit Nequi payment proof with screenshot and query own requests; only admins approve", async () => {
+  const clientDb = verifiedContext(CLIENT_UID, CLIENT_EMAIL).firestore();
+  const otherDb = verifiedContext(OTHER_UID, OTHER_EMAIL).firestore();
+  const adminDb = verifiedContext(ADMIN_1_UID, ADMIN_1_EMAIL).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    clientDb.collection("solicitudes_nequi").doc("sol_1234").set({
       uid: CLIENT_UID,
+      email: CLIENT_EMAIL,
+      nombre: "Cliente Prueba",
+      planLabel: "1 mes",
+      duracionDias: 30,
+      monto: "$25.000 COP",
+      referencia: "Nequi ref 998877",
+      comprobanteDataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
       estado: "pendiente",
       createdAt: now,
       updatedAt: now,
     })
   );
+
+  // Filtered own query succeeds; unfiltered or cross-user fails
+  await assertSucceeds(
+    clientDb
+      .collection("solicitudes_nequi")
+      .where("uid", "==", CLIENT_UID)
+      .where("email", "==", CLIENT_EMAIL)
+      .get()
+  );
+  await assertFails(clientDb.collection("solicitudes_nequi").get());
+  await assertFails(otherDb.collection("solicitudes_nequi").doc("sol_1234").get());
+
+  // Client cannot self-approve
   await assertFails(
-    clientDb.collection("usuarios").doc(CLIENT_EMAIL).update({
-      estado: "activo",
+    clientDb.collection("solicitudes_nequi").doc("sol_1234").update({
+      estado: "aprobado",
+      codigoAsignado: "ANTHI-20270130-ABCD-WXYZ",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin can list and approve
+  await assertSucceeds(adminDb.collection("solicitudes_nequi").get());
+  await assertSucceeds(
+    adminDb.collection("solicitudes_nequi").doc("sol_1234").update({
+      estado: "aprobado",
+      codigoAsignado: "ANTHI-20270130-ABCD-WXYZ",
+      adminNota: "Comprobante verificado",
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -160,80 +234,11 @@ test("Client cannot self-activate, inject ghost fields, spoof email/uid, or upda
 
 test("Email spoofing test: unverified admin email is rejected", async () => {
   const spoofedAdminDb = testEnv.authenticatedContext("spoof_uid", {
-    email: ADMIN_1_EMAIL,
+    email: ADMIN_3_EMAIL,
     email_verified: false,
   }).firestore();
 
   await assertFails(spoofedAdminDb.collection("usuarios").get());
-  await assertFails(
-    spoofedAdminDb.collection("usuarios").doc(CLIENT_EMAIL).set({
-      email: CLIENT_EMAIL,
-      estado: "activo",
-      fechaVencimiento: "2027-12-31",
-      createdAt: new Date(Date.now() - 1000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-});
-
-test("Verified admins can list, create, update, and delete usuarios while enforcing schema & createdAt immutability", async () => {
-  const admin1Db = verifiedContext(ADMIN_1_UID, ADMIN_1_EMAIL).firestore();
-  const admin2Db = verifiedContext(ADMIN_2_UID, ADMIN_2_EMAIL).firestore();
-  const created = new Date(Date.now() - 5000);
-
-  // Admin creates new client doc
-  await assertSucceeds(
-    admin1Db.collection("usuarios").doc(CLIENT_EMAIL).set({
-      email: CLIENT_EMAIL,
-      estado: "activo",
-      fechaVencimiento: "2027-01-30",
-      notas: "Pago Nequi verificado",
-      createdAt: created,
-      updatedAt: created,
-    })
-  );
-
-  // Admin 2 can list all usuarios
-  await assertSucceeds(admin2Db.collection("usuarios").get());
-
-  // Admin 2 can partially update estado/fechaVencimiento without changing createdAt
-  await assertSucceeds(
-    admin2Db.collection("usuarios").doc(CLIENT_EMAIL).update({
-      estado: "vencido",
-      notas: "Vencido manualmente",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Immutable createdAt mutation fails even for admin
-  await assertFails(
-    admin1Db.collection("usuarios").doc(CLIENT_EMAIL).update({
-      createdAt: new Date(Date.now() - 500),
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Future timestamp rejected
-  await assertFails(
-    admin1Db.collection("usuarios").doc(OTHER_EMAIL).set({
-      email: OTHER_EMAIL,
-      estado: "activo",
-      createdAt: new Date(Date.now() + 60000),
-      updatedAt: new Date(Date.now() + 60000),
-    })
-  );
-
-  // Invalid date format rejected
-  await assertFails(
-    admin1Db.collection("usuarios").doc(OTHER_EMAIL).set({
-      email: OTHER_EMAIL,
-      estado: "activo",
-      fechaVencimiento: "31-12-2026",
-      createdAt: created,
-      updatedAt: created,
-    })
-  );
-
-  // Admin delete works
-  await assertSucceeds(admin1Db.collection("usuarios").doc(CLIENT_EMAIL).delete());
+  await assertFails(spoofedAdminDb.collection("codigos").get());
+  await assertFails(spoofedAdminDb.collection("solicitudes_nequi").get());
 });

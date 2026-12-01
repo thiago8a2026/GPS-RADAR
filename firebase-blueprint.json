@@ -14,6 +14,10 @@
           "type": "string",
           "description": "UID de Firebase Auth del usuario autenticado con Google (opcional si lo pre-registra un administrador)."
         },
+        "codigoAcceso": {
+          "type": "string",
+          "description": "Último código de acceso asignado al usuario (opcional)."
+        },
         "estado": {
           "type": "string",
           "enum": [
@@ -25,7 +29,11 @@
         },
         "fechaVencimiento": {
           "type": "string",
-          "description": "Fecha de vencimiento de la suscripción en formato ISO YYYY-MM-DD (opcional)."
+          "description": "Fecha de vencimiento de la suscripción en formato ISO YYYY-MM-DD (opcional; se omite si es permanente)."
+        },
+        "esPermanente": {
+          "type": "boolean",
+          "description": "Indica si la licencia asignada al usuario no tiene fecha de vencimiento (opcional)."
         },
         "notas": {
           "type": "string",
@@ -48,6 +56,139 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CodigoAcceso": {
+      "title": "CodigoAcceso",
+      "description": "Licencia / código de acceso emitido por un administrador maestro (sin PII) para validación en APK y web.",
+      "type": "object",
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "description": "Código canónico de acceso (coincide con el ID del documento, ej. ANTHI-20261230-AB12-XY34 o ANTHI-PERM-AB12-XY34)."
+        },
+        "estado": {
+          "type": "string",
+          "enum": [
+            "activo",
+            "vencido",
+            "revocado"
+          ],
+          "description": "Estado actual de la licencia."
+        },
+        "duracionLabel": {
+          "type": "string",
+          "description": "Etiqueta de duración del plan (ej. 15 días, 1 mes, 2 meses, 1 año, Permanente)."
+        },
+        "duracionDias": {
+          "type": "integer",
+          "description": "Duración en días (0 cuando es permanente)."
+        },
+        "esPermanente": {
+          "type": "boolean",
+          "description": "Indica si el código no vence."
+        },
+        "fechaVencimiento": {
+          "type": "string",
+          "description": "Fecha de vencimiento ISO YYYY-MM-DD (opcional; omitida si esPermanente es true)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de creación asignada por el servidor mediante FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de actualización asignada por el servidor mediante FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "codigo",
+        "estado",
+        "duracionLabel",
+        "duracionDias",
+        "esPermanente",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SolicitudNequi": {
+      "title": "SolicitudNequi",
+      "description": "Reporte o comprobante de pago Nequi enviado desde la página web por un usuario autenticado con Google.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID de Firebase Auth del usuario solicitante."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Correo electrónico normalizado del solicitante."
+        },
+        "nombre": {
+          "type": "string",
+          "description": "Nombre del usuario en Google o referencia del remitente (opcional)."
+        },
+        "planLabel": {
+          "type": "string",
+          "description": "Duración solicitada (15 días, 1 mes, 2 meses, 1 año)."
+        },
+        "duracionDias": {
+          "type": "integer",
+          "description": "Días de acceso solicitados."
+        },
+        "monto": {
+          "type": "string",
+          "description": "Valor reportado del pago Nequi."
+        },
+        "referencia": {
+          "type": "string",
+          "description": "Número de comprobante, teléfono Nequi o detalle del pago."
+        },
+        "comprobanteDataUrl": {
+          "type": "string",
+          "description": "Captura comprimida en formato data:image/(jpeg|png|webp);base64,... (opcional)."
+        },
+        "estado": {
+          "type": "string",
+          "enum": [
+            "pendiente",
+            "aprobado",
+            "rechazado"
+          ],
+          "description": "Estado de revisión de la solicitud Nequi."
+        },
+        "codigoAsignado": {
+          "type": "string",
+          "description": "Código activado por el administrador al aprobar (opcional)."
+        },
+        "adminNota": {
+          "type": "string",
+          "description": "Nota de aprobación o rechazo registrada por el administrador (opcional)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de creación asignada por el servidor mediante FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de actualización asignada por el servidor mediante FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "planLabel",
+        "duracionDias",
+        "monto",
+        "referencia",
+        "estado",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -55,7 +196,19 @@
       "schema": {
         "$ref": "#/entities/Usuario"
       },
-      "description": "Colección principal de clientes para validar estado de pago Nequi (activo, pendiente, vencido) y fecha de vencimiento por correo."
+      "description": "Suscripciones y códigos asignados por correo para clientes que ingresan en la web con Google."
+    },
+    "/codigos/{codeId}": {
+      "schema": {
+        "$ref": "#/entities/CodigoAcceso"
+      },
+      "description": "Licencias / códigos de acceso (sin PII) consultables puntualmente por código desde la APK y gestionados por administradores."
+    },
+    "/solicitudes_nequi/{solicitudId}": {
+      "schema": {
+        "$ref": "#/entities/SolicitudNequi"
+      },
+      "description": "Comprobantes y reportes de pago Nequi enviados por clientes para aprobación administrativa."
     }
   }
 }

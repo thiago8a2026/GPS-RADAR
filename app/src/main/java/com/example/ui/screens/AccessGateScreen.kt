@@ -572,14 +572,19 @@ private fun NequiSubscriptionPaywall(
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
 
+    val isRevoked = blocked.status == SubscriptionAccessStatus.REVOCADO
     val isExpired = blocked.status == SubscriptionAccessStatus.VENCIDO
-    val statusAccent = if (isExpired) CriticalRed else WarningAmber
-    val statusTitle = if (isExpired) {
-        stringResource(R.string.paywall_title_expired)
-    } else {
-        stringResource(R.string.paywall_title_pending)
+    val statusAccent = if (isExpired || isRevoked) CriticalRed else WarningAmber
+    val statusTitle = when (blocked.status) {
+        SubscriptionAccessStatus.REVOCADO -> "Código revocado por el administrador"
+        SubscriptionAccessStatus.VENCIDO -> stringResource(R.string.paywall_title_expired)
+        else -> stringResource(R.string.paywall_title_pending)
     }
-    val statusBadgeText = if (isExpired) "VENCIDO" else "PENDIENTE"
+    val statusBadgeText = when (blocked.status) {
+        SubscriptionAccessStatus.REVOCADO -> "REVOCADO"
+        SubscriptionAccessStatus.VENCIDO -> "VENCIDO"
+        else -> "PENDIENTE"
+    }
 
     Column(
         modifier = modifier
