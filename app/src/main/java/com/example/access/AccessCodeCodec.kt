@@ -25,7 +25,7 @@ sealed interface ParsedAccessCode {
  * Generador y validador determinístico de Códigos de Acceso de cliente para GPS ANTHI.
  *
  * Formatos soportados (compatibles 1:1 entre la página web y la APK):
- * - Maestros: `ADMIN-FAOJ`, `ADMIN-GAFARO`, `ADMIN-MAESTRO3` (o su correo vinculado directo).
+ * - Maestros fijos: `ANTHI8A2026`, `GAFARO2026` (o su correo vinculado directo).
  * - Cliente con vigencia: `ANTHI-YYYYMMDD-TAG4-CHK4` (15 días, 1 mes, 2 meses, 1 año, etc.).
  * - Cliente permanente: `ANTHI-PERM-TAG4-CHK4`.
  * - Cliente compacto: `ANTHI-YYYYMMDD-CHK4`.

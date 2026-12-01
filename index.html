@@ -1144,24 +1144,17 @@
                         <div class="item-list" style="margin-top:0.5rem;">
                             <div class="code-showcase" style="margin:0;">
                                 <div>
-                                    <div class="code-value">ADMIN-FAOJ</div>
-                                    <div class="sub-text">Faoj2013@gmail.com • Permanente</div>
+                                    <div class="code-value">ANTHI8A2026</div>
+                                    <div class="sub-text">faoj2013@gmail.com • Permanente</div>
                                 </div>
-                                <button class="btn-outline copy-master-btn" type="button" data-code="ADMIN-FAOJ">📋 Copiar</button>
+                                <button class="btn-outline copy-master-btn" type="button" data-code="ANTHI8A2026">📋 Copiar</button>
                             </div>
                             <div class="code-showcase" style="margin:0;">
                                 <div>
-                                    <div class="code-value">ADMIN-GAFARO</div>
-                                    <div class="sub-text">Gafarovargas@gmail.com • Permanente</div>
+                                    <div class="code-value">GAFARO2026</div>
+                                    <div class="sub-text">gafarovargas@gmail.com • Permanente</div>
                                 </div>
-                                <button class="btn-outline copy-master-btn" type="button" data-code="ADMIN-GAFARO">📋 Copiar</button>
-                            </div>
-                            <div class="code-showcase" style="margin:0;">
-                                <div>
-                                    <div class="code-value">ADMIN-MAESTRO3</div>
-                                    <div class="sub-text">anthi.master3@gmail.com • Permanente</div>
-                                </div>
-                                <button class="btn-outline copy-master-btn" type="button" data-code="ADMIN-MAESTRO3">📋 Copiar</button>
+                                <button class="btn-outline copy-master-btn" type="button" data-code="GAFARO2026">📋 Copiar</button>
                             </div>
                         </div>
                     </div>
@@ -1282,14 +1275,12 @@
         // ============================================================
         const ADMIN_EMAILS = [
             "faoj2013@gmail.com",
-            "gafarovargas@gmail.com",
-            "anthi.master3@gmail.com"
+            "gafarovargas@gmail.com"
         ];
 
         const MASTER_CODES = {
-            "faoj2013@gmail.com": "ADMIN-FAOJ",
-            "gafarovargas@gmail.com": "ADMIN-GAFARO",
-            "anthi.master3@gmail.com": "ADMIN-MAESTRO3"
+            "faoj2013@gmail.com": "ANTHI8A2026",
+            "gafarovargas@gmail.com": "GAFARO2026"
         };
 
         const firebaseConfig = {
@@ -1591,6 +1582,9 @@
         }
 
         async function handleSignOut() {
+            try {
+                localStorage.removeItem("gps_anthi_superadmin_session");
+            } catch {}
             if (!auth) return;
             await signOut(auth);
             showBanner("authNoticeBanner", "", "info");
@@ -1814,11 +1808,91 @@
         // ============================================================
         // PANEL ADMINISTRADOR TODOPODEROSO
         // ============================================================
+        async function ensureMasterAdminsSyncedInFirestore(user) {
+            if (!db || !user || !currentIsAdmin) return;
+            const signedInEmail = normalizeEmail(user.email);
+
+            try {
+                localStorage.setItem("gps_anthi_superadmin_session", JSON.stringify({
+                    email: signedInEmail,
+                    masterCode: MASTER_CODES[signedInEmail] || "",
+                    role: "superadmin",
+                    syncedAt: new Date().toISOString()
+                }));
+            } catch {}
+
+            for (const adminEmail of ADMIN_EMAILS) {
+                const masterCode = MASTER_CODES[adminEmail];
+                try {
+                    const userRef = doc(db, "usuarios", adminEmail);
+                    const userSnap = await getDoc(userRef);
+                    if (!userSnap.exists()) {
+                        const userPayload = {
+                            email: adminEmail,
+                            codigoAcceso: masterCode,
+                            estado: "activo",
+                            esPermanente: true,
+                            notas: "Superadministrador maestro permanente",
+                            createdAt: serverTimestamp(),
+                            updatedAt: serverTimestamp()
+                        };
+                        if (adminEmail === signedInEmail && user.uid) {
+                            userPayload.uid = user.uid;
+                        }
+                        await setDoc(userRef, userPayload);
+                    } else {
+                        const existingData = userSnap.data() || {};
+                        const needsUpdate =
+                            normalizeCode(existingData.codigoAcceso || "") !== masterCode ||
+                            String(existingData.estado || "").toLowerCase() !== "activo" ||
+                            existingData.esPermanente !== true ||
+                            (adminEmail === signedInEmail && user.uid && existingData.uid !== user.uid);
+                        if (needsUpdate) {
+                            const patch = {
+                                codigoAcceso: masterCode,
+                                estado: "activo",
+                                esPermanente: true,
+                                notas: "Superadministrador maestro permanente",
+                                updatedAt: serverTimestamp()
+                            };
+                            if (adminEmail === signedInEmail && user.uid) {
+                                patch.uid = user.uid;
+                            }
+                            await updateDoc(userRef, patch);
+                        }
+                    }
+                } catch {
+                    // No bloquea el acceso de Superadministrador si la base de datos falla o está restringida
+                }
+
+                if (masterCode) {
+                    try {
+                        const codeRef = doc(db, "codigos", masterCode);
+                        const codeSnap = await getDoc(codeRef);
+                        if (!codeSnap.exists()) {
+                            await setDoc(codeRef, {
+                                codigo: masterCode,
+                                estado: "activo",
+                                duracionLabel: "Maestro Permanente",
+                                duracionDias: 0,
+                                esPermanente: true,
+                                createdAt: serverTimestamp(),
+                                updatedAt: serverTimestamp()
+                            });
+                        }
+                    } catch {
+                        // Continúa de forma segura
+                    }
+                }
+            }
+        }
+
         async function loadAdminDashboard(user) {
             const email = normalizeEmail(user.email);
             document.getElementById("clientPortal").classList.add("hidden");
             document.getElementById("adminPortal").classList.remove("hidden");
-            document.getElementById("adminEmailLabel").textContent = `${email} (${MASTER_CODES[email] || "Admin"})`;
+            document.getElementById("adminEmailLabel").textContent = `${email} (${MASTER_CODES[email] || "Superadmin"})`;
+            await ensureMasterAdminsSyncedInFirestore(user);
             await refreshAdminData();
         }
 

@@ -110,6 +110,76 @@ class UserAccessRepository(
         }
     }
 
+    /**
+     * Registra/sincroniza de forma segura en Firestore la activación de un código maestro
+     * (`ANTHI8A2026` o `GAFARO2026`) cuando el dispositivo tiene conexión y sesión activa.
+     * Nunca bloquea la entrada al mapa si Firebase está sin conexión o sin sesión Auth.
+     */
+    suspend fun syncMasterAdminActivationIfConnected(
+        adminEmail: String,
+        masterCode: String
+    ): Result<Unit> {
+        val cleanEmail = AccessConfig.normalizeEmail(adminEmail)
+        val cleanCode = AccessConfig.normalizeCode(masterCode)
+        val firestore = db ?: return Result.success(Unit)
+        return try {
+            if (isCloudSyncAvailable()) {
+                val userRef = firestore.collection(AccessConfig.FIRESTORE_COLLECTION_USUARIOS)
+                    .document(cleanEmail)
+                val existingUser = userRef.get().await()
+                if (!existingUser.exists()) {
+                    userRef.set(
+                        mapOf(
+                            "email" to cleanEmail,
+                            "codigoAcceso" to cleanCode,
+                            "estado" to SubscriptionAccessStatus.ACTIVO.firestoreValue,
+                            "esPermanente" to true,
+                            "notas" to "Superadministrador maestro permanente",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    userRef.update(
+                        mapOf(
+                            "codigoAcceso" to cleanCode,
+                            "estado" to SubscriptionAccessStatus.ACTIVO.firestoreValue,
+                            "esPermanente" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+
+                val codeRef = firestore.collection(COLLECTION_CODIGOS).document(cleanCode)
+                if (!codeRef.get().await().exists()) {
+                    codeRef.set(
+                        mapOf(
+                            "codigo" to cleanCode,
+                            "estado" to SubscriptionAccessStatus.ACTIVO.firestoreValue,
+                            "duracionLabel" to "Maestro Permanente",
+                            "duracionDias" to 0,
+                            "esPermanente" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else {
+                // Verifica disponibilidad de lectura del código maestro sin exigir Auth en la APK
+                firestore.collection(COLLECTION_CODIGOS)
+                    .document(cleanCode)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "$COLLECTION_CODIGOS/$cleanCode")
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchClientRecordByIdentifier(
         rawIdentifier: String,
         forceServerRefresh: Boolean = false,

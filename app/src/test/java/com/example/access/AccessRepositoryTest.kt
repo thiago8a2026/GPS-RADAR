@@ -43,8 +43,8 @@ class AccessRepositoryTest {
             record = null,
             todayIso = "2026-11-30"
         )
-        val admin3 = UserAccessRepository.evaluateRecord(
-            rawEmail = AccessConfig.MASTER_ADMIN_EMAIL_3,
+        val nonAdmin = UserAccessRepository.evaluateRecord(
+            rawEmail = "anthi.master3@gmail.com",
             record = null,
             todayIso = "2026-11-30"
         )
@@ -55,24 +55,48 @@ class AccessRepositoryTest {
         assertTrue(admin2 is AccessSessionState.AdminAuthorized)
         assertEquals("gafarovargas@gmail.com", (admin2 as AccessSessionState.AdminAuthorized).email)
 
-        assertTrue(admin3 is AccessSessionState.AdminAuthorized)
-        assertEquals(AccessConfig.MASTER_ADMIN_EMAIL_3, (admin3 as AccessSessionState.AdminAuthorized).email)
+        assertTrue(nonAdmin is AccessSessionState.ClientBlocked)
     }
 
     @Test
-    fun `master access codes grant immediate admin authorization`() {
-        val faoj = AccessCodeCodec.parseAndValidate(" admin-faoj ", todayIso = "2026-11-30")
-        val gafaro = AccessCodeCodec.parseAndValidate("ADMIN-GAFARO", todayIso = "2026-11-30")
-        val master3 = AccessCodeCodec.parseAndValidate("ADMIN-MAESTRO3", todayIso = "2026-11-30")
+    fun `master access codes ANTHI8A2026 and GAFARO2026 grant immediate admin authorization`() = runTest {
+        val anthi = AccessCodeCodec.parseAndValidate("  anthi8a2026 ", todayIso = "2026-11-30")
+        val gafaro = AccessCodeCodec.parseAndValidate(" Gafaro2026  ", todayIso = "2026-11-30")
+        val oldCode = AccessCodeCodec.parseAndValidate("ADMIN-FAOJ", todayIso = "2026-11-30")
 
-        assertTrue(faoj is ParsedAccessCode.MasterAdmin)
-        assertEquals("faoj2013@gmail.com", (faoj as ParsedAccessCode.MasterAdmin).adminEmail)
+        assertTrue(anthi is ParsedAccessCode.MasterAdmin)
+        assertEquals("faoj2013@gmail.com", (anthi as ParsedAccessCode.MasterAdmin).adminEmail)
+        assertEquals("ANTHI8A2026", anthi.canonicalCode)
 
         assertTrue(gafaro is ParsedAccessCode.MasterAdmin)
         assertEquals("gafarovargas@gmail.com", (gafaro as ParsedAccessCode.MasterAdmin).adminEmail)
+        assertEquals("GAFARO2026", gafaro.canonicalCode)
 
-        assertTrue(master3 is ParsedAccessCode.MasterAdmin)
-        assertEquals(AccessConfig.MASTER_ADMIN_EMAIL_3, (master3 as ParsedAccessCode.MasterAdmin).adminEmail)
+        assertTrue(oldCode is ParsedAccessCode.Unrecognized)
+
+        val fakeStore = InMemoryAccessStore()
+        val repo = UserAccessRepository(db = null, auth = null)
+        val vm = AccessViewModel(
+            repository = repo,
+            localStore = fakeStore,
+            onStopSpoofing = {},
+            todayIsoProvider = { "2026-12-01" }
+        )
+        vm.submitAccessCode("  gafaro2026 ")
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isAccessGranted)
+        assertTrue(vm.uiState.value.isAdmin)
+        assertEquals("GAFARO2026", (vm.uiState.value.session as AccessSessionState.AdminAuthorized).accessCode)
+
+        val relaunchVm = AccessViewModel(
+            repository = repo,
+            localStore = fakeStore,
+            onStopSpoofing = {},
+            todayIsoProvider = { "2030-01-01" }
+        )
+        assertTrue(relaunchVm.uiState.value.isAccessGranted)
+        assertTrue(relaunchVm.uiState.value.isAdmin)
     }
 
     @Test

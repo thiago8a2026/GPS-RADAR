@@ -267,6 +267,14 @@ class AccessViewModel(
                         isRefreshingAccess = false
                     )
                 }
+                if (repository.isCodeCloudLookupAvailable()) {
+                    viewModelScope.launch {
+                        repository.syncMasterAdminActivationIfConnected(
+                            adminEmail = parsed.adminEmail,
+                            masterCode = parsed.canonicalCode
+                        )
+                    }
+                }
             }
 
             is ParsedAccessCode.Client -> {

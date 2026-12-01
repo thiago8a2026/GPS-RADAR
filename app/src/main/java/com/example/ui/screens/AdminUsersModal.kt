@@ -187,7 +187,7 @@ fun AdminUsersModal(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Códigos maestros: ADMIN-FAOJ • ADMIN-GAFARO • ADMIN-MAESTRO3",
+                    text = "Códigos maestros: ANTHI8A2026 • GAFARO2026",
                     color = CyberCyan,
                     fontSize = 10.sp,
                     maxLines = 1,

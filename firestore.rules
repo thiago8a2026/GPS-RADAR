@@ -35,8 +35,7 @@ service cloud.firestore {
       return hasVerifiedEmail() &&
              normalizedAuthEmail() in [
                'faoj2013@gmail.com',
-               'gafarovargas@gmail.com',
-               'anthi.master3@gmail.com'
+               'gafarovargas@gmail.com'
              ];
     }
 
@@ -59,7 +58,7 @@ service cloud.firestore {
       return id is string &&
              id.size() >= 8 &&
              id.size() <= 40 &&
-             id.matches('^ANTHI-[A-Z0-9\\-]+$');
+             (id in ['ANTHI8A2026', 'GAFARO2026'] || id.matches('^ANTHI-[A-Z0-9\\-]+$'));
     }
 
     function isValidIsoDateStr(value) {

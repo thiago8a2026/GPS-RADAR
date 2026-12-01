@@ -12,8 +12,7 @@ const ADMIN_1_UID = "admin_faoj_uid";
 const ADMIN_1_EMAIL = "Faoj2013@gmail.com";
 const ADMIN_2_UID = "admin_gafaro_uid";
 const ADMIN_2_EMAIL = "gafarovargas@gmail.com";
-const ADMIN_3_UID = "admin_master3_uid";
-const ADMIN_3_EMAIL = "anthi.master3@gmail.com";
+const NON_ADMIN_EMAIL = "anthi.master3@gmail.com";
 const CLIENT_UID = "client_123";
 const CLIENT_EMAIL = "cliente.prueba@gmail.com";
 const OTHER_UID = "other_456";
@@ -110,17 +109,52 @@ test("Verified client auto-registers own usuario doc as pendiente and cannot sel
   );
 });
 
-test("All 3 verified master admins can manage usuarios and codigos while non-admins cannot list or write codigos", async () => {
+test("Both verified superadmins can sync master codes and manage usuarios/codigos while non-admins cannot", async () => {
   const admin1Db = verifiedContext(ADMIN_1_UID, ADMIN_1_EMAIL).firestore();
   const admin2Db = verifiedContext(ADMIN_2_UID, ADMIN_2_EMAIL).firestore();
-  const admin3Db = verifiedContext(ADMIN_3_UID, ADMIN_3_EMAIL).firestore();
+  const nonAdminDb = verifiedContext("non_admin_uid", NON_ADMIN_EMAIL).firestore();
   const clientDb = verifiedContext(CLIENT_UID, CLIENT_EMAIL).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const created = new Date(Date.now() - 5000);
   const codeId = "ANTHI-20270130-ABCD-WXYZ";
 
+  // Both superadmins can sync fixed master codes and admin user records
   await assertSucceeds(
-    admin3Db.collection("codigos").doc(codeId).set({
+    admin1Db.collection("codigos").doc("ANTHI8A2026").set({
+      codigo: "ANTHI8A2026",
+      estado: "activo",
+      duracionLabel: "Maestro Permanente",
+      duracionDias: 0,
+      esPermanente: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    admin2Db.collection("codigos").doc("GAFARO2026").set({
+      codigo: "GAFARO2026",
+      estado: "activo",
+      duracionLabel: "Maestro Permanente",
+      duracionDias: 0,
+      esPermanente: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    admin1Db.collection("usuarios").doc("gafarovargas@gmail.com").set({
+      email: "gafarovargas@gmail.com",
+      codigoAcceso: "GAFARO2026",
+      estado: "activo",
+      esPermanente: true,
+      notas: "Superadministrador maestro permanente",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    admin1Db.collection("codigos").doc(codeId).set({
       codigo: codeId,
       estado: "activo",
       duracionLabel: "2 meses",
@@ -136,6 +170,7 @@ test("All 3 verified master admins can manage usuarios and codigos while non-adm
   await assertSucceeds(unauthDb.collection("codigos").doc(codeId).get());
   await assertSucceeds(clientDb.collection("codigos").doc(codeId).get());
   await assertFails(clientDb.collection("codigos").get());
+  await assertFails(nonAdminDb.collection("codigos").get());
   await assertFails(
     clientDb.collection("codigos").doc(codeId).update({
       estado: "revocado",
@@ -234,7 +269,7 @@ test("Verified client can submit Nequi payment proof with screenshot and query o
 
 test("Email spoofing test: unverified admin email is rejected", async () => {
   const spoofedAdminDb = testEnv.authenticatedContext("spoof_uid", {
-    email: ADMIN_3_EMAIL,
+    email: ADMIN_2_EMAIL,
     email_verified: false,
   }).firestore();
 

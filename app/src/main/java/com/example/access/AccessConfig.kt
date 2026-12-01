@@ -16,29 +16,22 @@ import java.util.Locale
 object AccessConfig {
 
     /**
-     * Tercer correo administrador maestro configurable.
-     * Reemplaza este valor si deseas vincular un tercer correo específico.
-     */
-    const val MASTER_ADMIN_EMAIL_3 = "anthi.master3@gmail.com"
-
-    /**
-     * Canal de administradores "Todopoderoso":
+     * Canal de Superadministradores permanentes:
      * Acceso total inmediato sin bloqueos, vencimiento ni pantalla de pago.
      */
     val ADMIN_EMAILS: Set<String> = setOf(
         "faoj2013@gmail.com",
-        "gafarovargas@gmail.com",
-        MASTER_ADMIN_EMAIL_3
+        "gafarovargas@gmail.com"
     )
 
     /**
-     * Códigos de acceso maestro vinculados a los correos administradores.
-     * Cualquiera de estos códigos (o el correo maestro directo) da acceso total inmediato.
+     * Códigos maestros fijos vinculados a los correos superadministradores.
+     * Cualquiera de estos códigos (sin distinguir mayúsculas/minúsculas ni espacios)
+     * o el correo maestro directo desbloquea el mapa con privilegios completos de administrador.
      */
     val MASTER_ACCESS_CODES: Map<String, String> = mapOf(
-        "ADMIN-FAOJ" to "faoj2013@gmail.com",
-        "ADMIN-GAFARO" to "gafarovargas@gmail.com",
-        "ADMIN-MAESTRO3" to MASTER_ADMIN_EMAIL_3
+        "ANTHI8A2026" to "faoj2013@gmail.com",
+        "GAFARO2026" to "gafarovargas@gmail.com"
     )
 
     // Página web del proyecto para solicitar acceso o descargar actualizaciones
@@ -60,7 +53,7 @@ object AccessConfig {
     fun normalizeEmail(email: String): String = email.trim().lowercase(Locale.ROOT)
 
     fun normalizeCode(code: String): String =
-        code.trim().uppercase(Locale.ROOT).replace(" ", "")
+        code.trim().uppercase(Locale.ROOT).replace(Regex("\\s+"), "")
 
     fun isAdminEmail(email: String): Boolean {
         val normalized = normalizeEmail(email)
@@ -68,7 +61,7 @@ object AccessConfig {
     }
 
     /**
-     * Si [rawInput] corresponde a un código maestro (ej. `ADMIN-FAOJ`) o directamente a un
+     * Si [rawInput] corresponde a un código maestro fijo (`ANTHI8A2026` o `GAFARO2026`) o a un
      * correo administrador autorizado, devuelve el correo maestro normalizado; de lo contrario `null`.
      */
     fun resolveMasterAdminEmail(rawInput: String): String? {
