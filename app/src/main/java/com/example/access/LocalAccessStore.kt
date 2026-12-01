@@ -2,6 +2,7 @@ package com.example.access
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.service.OfflineSpoofStateStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -54,7 +55,8 @@ interface AccessPersistence {
  */
 class SharedPreferencesAccessStore(context: Context) : AccessPersistence {
 
-    private val prefs: SharedPreferences = (context.applicationContext ?: context)
+    private val appContext: Context = context.applicationContext ?: context
+    private val prefs: SharedPreferences = appContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun loadSavedActivation(): SavedActivation? {
@@ -92,12 +94,17 @@ class SharedPreferencesAccessStore(context: Context) : AccessPersistence {
                 put("activatedAtMs", activation.activatedAtMs)
             }
             prefs.edit().putString(KEY_SAVED_ACTIVATION, json.toString()).apply()
+            OfflineSpoofStateStore.setActivated(
+                context = appContext,
+                activated = activation.status == SubscriptionAccessStatus.ACTIVO
+            )
         }
     }
 
     override fun clearActivation() {
         runCatching {
             prefs.edit().remove(KEY_SAVED_ACTIVATION).apply()
+            OfflineSpoofStateStore.setActivated(appContext, false)
         }
     }
 

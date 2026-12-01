@@ -676,8 +676,21 @@ class AccessViewModel(
             is ParsedAccessCode.MasterAdmin -> Unit
 
             ParsedAccessCode.Unrecognized -> {
-                if (repository.isCloudSyncAvailable()) {
-                    verifyCodeWithCloudFallback(saved.displayIdentifier, todayIso)
+                val stillLocallyActive = saved.status == SubscriptionAccessStatus.ACTIVO &&
+                    !AccessDateHelper.isExpiredDate(saved.expiresAt, todayIso)
+                if (stillLocallyActive) {
+                    _uiState.update {
+                        it.copy(
+                            currentEmail = saved.displayIdentifier,
+                            session = AccessSessionState.ClientAuthorized(
+                                email = saved.displayIdentifier,
+                                status = SubscriptionAccessStatus.ACTIVO,
+                                expiresAt = saved.expiresAt,
+                                accessCode = saved.accessCode
+                            ),
+                            isRefreshingAccess = false
+                        )
+                    }
                 } else {
                     _uiState.update { state ->
                         val blocked = state.session as? AccessSessionState.ClientBlocked

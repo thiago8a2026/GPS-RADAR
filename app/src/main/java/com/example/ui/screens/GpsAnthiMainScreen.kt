@@ -36,6 +36,7 @@ import com.example.ui.components.BottomMenuPanel
 import com.example.ui.components.DrawingActiveBanner
 import com.example.ui.components.FixedPointsPanel
 import com.example.ui.components.MapQuickControls
+import com.example.ui.components.OfflineFixedGpsPill
 import com.example.ui.components.OsmMapView
 import com.example.ui.components.PlaceSearchResultsCard
 import com.example.ui.components.QuickSavePlaceDialog
@@ -170,6 +171,7 @@ fun GpsAnthiMainScreen(
             isDrawingRoute = uiState.isDrawingRoute && uiState.controlMode == ControlTabMode.ROAD_ROUTE,
             savedPlaces = uiState.savedPlaces,
             selectedSavedPlaceId = selectedMapPlace?.id,
+            isOffline = uiState.isOffline,
             onSavedPlaceMarkerClicked = { place ->
                 focusManager.clearFocus()
                 isStatusMenuOpen = false
@@ -218,6 +220,10 @@ fun GpsAnthiMainScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            AnimatedVisibility(visible = uiState.isOffline) {
+                OfflineFixedGpsPill(isSimulating = uiState.isSimulating)
+            }
 
             AnimatedVisibility(visible = isStatusMenuOpen) {
                 StatusAndModePopoverCard(

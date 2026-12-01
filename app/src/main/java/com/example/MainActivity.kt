@@ -26,6 +26,7 @@ import com.example.access.AccessSessionState
 import com.example.access.SharedPreferencesAccessStore
 import com.example.access.UserAccessRepository
 import com.example.service.LocationSpooferService
+import com.example.service.OfflineSpoofStateStore
 import com.example.ui.screens.AccessGateScreen
 import com.example.ui.screens.AdminUsersModal
 import com.example.ui.screens.GpsAnthiMainScreen
@@ -64,6 +65,7 @@ private fun GpsAnthiRoot() {
                     localStore = SharedPreferencesAccessStore(app),
                     onStopSpoofing = {
                         runCatching {
+                            OfflineSpoofStateStore.setMockingActive(app, false)
                             if (LocationSpooferService.serviceState.value.isRunning) {
                                 LocationSpooferService.stop(app)
                             }
@@ -93,6 +95,7 @@ private fun GpsAnthiRoot() {
             onSwitchCode = {
                 val appContext = context.applicationContext ?: context
                 runCatching {
+                    OfflineSpoofStateStore.setMockingActive(appContext, false)
                     if (LocationSpooferService.serviceState.value.isRunning) {
                         LocationSpooferService.stop(appContext)
                     }
@@ -115,6 +118,7 @@ private fun GpsAnthiRoot() {
                 onSignOutClicked = {
                     val appContext = context.applicationContext ?: context
                     runCatching {
+                        OfflineSpoofStateStore.setMockingActive(appContext, false)
                         if (LocationSpooferService.serviceState.value.isRunning) {
                             LocationSpooferService.stop(appContext)
                         }
@@ -160,6 +164,10 @@ private fun LocationPermissionEffect(
 
     LaunchedEffect(enabled) {
         if (enabled) {
+            val appContext = context.applicationContext ?: context
+            OfflineSpoofStateStore.setActivated(appContext, true)
+            gpsViewModel.resumePersistedSpoofingIfNeeded()
+
             val requiredPermissions = buildList {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.ACCESS_COARSE_LOCATION)

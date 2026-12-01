@@ -58,6 +58,7 @@ fun OsmMapView(
     modifier: Modifier = Modifier,
     savedPlaces: List<SavedLocation> = emptyList(),
     selectedSavedPlaceId: Long? = null,
+    isOffline: Boolean = false,
     onSavedPlaceMarkerClicked: (SavedLocation) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -330,6 +331,7 @@ fun OsmMapView(
         factory = { mapView },
         modifier = modifier.testTag("osm_map_view"),
         update = { view ->
+            runCatching { view.setUseDataConnection(!isOffline) }
             view.setMultiTouchControls(!isDrawingRoute)
             marker.isDraggable = !isDrawingRoute
 

@@ -13,10 +13,12 @@ import com.example.navigation.OsmPlaceSearchService
 import com.example.navigation.OsrmRoutingService
 import com.example.navigation.RouteTraversalMode
 import com.example.navigation.SimulationEngine
+import com.example.network.NetworkConnectivityMonitor
 import com.example.root.RootDiagnostics
 import com.example.root.RootManager
 import com.example.service.GpsAlignmentHelper
 import com.example.service.LocationSpooferService
+import com.example.service.OfflineSpoofStateStore
 import com.example.service.SpoofEngineMode
 import com.example.service.SystemGpsAlignmentStatus
 import com.example.xposed.XposedDiagnosticState
@@ -88,6 +90,7 @@ data class GpsAnthiUiState(
         frameworkLabel = "Modo Xposed / LSPosed (sin su)"
     ),
     val gpsAlignment: SystemGpsAlignmentStatus? = null,
+    val isOffline: Boolean = false,
     val feedbackMessage: String? = null
 ) {
     val activeEngineLabel: String
@@ -169,8 +172,16 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
+            NetworkConnectivityMonitor.observeIsOnline(getApplication()).collect { isOnline ->
+                _uiState.update { it.copy(isOffline = !isOnline) }
+            }
+        }
+
+        viewModelScope.launch {
             LocationSpooferService.serviceState.collect { serviceState ->
                 _uiState.update { current ->
+                    val persistedActive = OfflineSpoofStateStore.isMockingActive(getApplication())
+                    val effectiveRunning = serviceState.isRunning || persistedActive
                     val isMovingSession = serviceState.isRunning &&
                         (serviceState.isRouteActive || serviceState.isCoverageRadiusActive || serviceState.hasArrivedRouteDestination)
                     val syncedTarget = if (isMovingSession) {
@@ -179,8 +190,12 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
                         current.targetPoint
                     }
                     current.copy(
-                        isSimulating = serviceState.isRunning,
-                        isGhostModeActive = serviceState.isGhostModeActive,
+                        isSimulating = effectiveRunning,
+                        isGhostModeActive = if (serviceState.isRunning) {
+                            serviceState.isGhostModeActive
+                        } else {
+                            current.isGhostModeActive
+                        },
                         requiresMockAppSelection = serviceState.requiresMockAppSelection,
                         hasArrivedRouteDestination = serviceState.hasArrivedRouteDestination,
                         targetPoint = syncedTarget,
@@ -213,17 +228,45 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun restoreLastBridgeCoordinatesIfAvailable() {
-        val snapshot = XposedStateBridge.readLocalState(getApplication()) ?: return
-        val restored = LatLngPoint(snapshot.latitude, snapshot.longitude)
+        val app = getApplication<Application>()
+        val persisted = OfflineSpoofStateStore.loadState(app)
+        val snapshot = XposedStateBridge.readLocalState(app)
+
+        val restored = when {
+            persisted != null -> LatLngPoint(persisted.lastLat, persisted.lastLng)
+            snapshot != null -> LatLngPoint(snapshot.latitude, snapshot.longitude)
+            else -> return
+        }
+
+        val shouldBeActive = persisted?.isMockingActive == true || snapshot?.isActive == true
+        val restoredMode = persisted?.engineMode ?: _uiState.value.engineMode
         _uiState.update {
             it.copy(
+                engineMode = restoredMode,
                 targetPoint = restored,
                 coverageCenter = restored,
                 pointA = restored,
                 latInput = "%.6f".format(Locale.US, restored.latitude),
                 lngInput = "%.6f".format(Locale.US, restored.longitude),
-                isSimulating = snapshot.isActive || it.isSimulating
+                isSimulating = shouldBeActive || it.isSimulating,
+                isOffline = !NetworkConnectivityMonitor.isOnlineNow(app),
+                recenterNonce = it.recenterNonce + 1
             )
+        }
+
+        if (persisted?.isMockingActive == true &&
+            persisted.isActivated &&
+            !LocationSpooferService.serviceState.value.isRunning
+        ) {
+            LocationSpooferService.resumeIfPersistedActive(app)
+        }
+    }
+
+    fun resumePersistedSpoofingIfNeeded() {
+        val app = getApplication<Application>()
+        val persisted = OfflineSpoofStateStore.loadState(app) ?: return
+        if (persisted.isMockingActive && !LocationSpooferService.serviceState.value.isRunning) {
+            LocationSpooferService.resumeIfPersistedActive(app)
         }
     }
 
@@ -630,6 +673,14 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
+        OfflineSpoofStateStore.saveSelectedPoint(
+            context = getApplication(),
+            latitude = clampedLat,
+            longitude = clampedLng,
+            altitude = DEFAULT_ALTITUDE_METERS,
+            engineMode = state.engineMode
+        )
+
         if (state.isSimulating && state.controlMode == ControlTabMode.FIXED_POINT) {
             pushLivePointUpdate(clampedLat, clampedLng, state)
         }
@@ -637,6 +688,19 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
     private fun pushLivePointUpdate(lat: Double, lng: Double, state: GpsAnthiUiState) {
         val context = getApplication<Application>()
+        OfflineSpoofStateStore.saveActiveState(
+            context = context,
+            latitude = lat,
+            longitude = lng,
+            altitude = DEFAULT_ALTITUDE_METERS,
+            bearing = 0f,
+            speed = 0f,
+            isMockingActive = true,
+            engineMode = state.engineMode,
+            activeMode = OfflineSpoofStateStore.MODE_FIXED,
+            jitterEnabled = true,
+            immediate = true
+        )
         if (state.engineMode != SpoofEngineMode.STANDARD_MOCK) {
             XposedStateBridge.writeState(
                 context = context,
@@ -822,6 +886,14 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
+        OfflineSpoofStateStore.saveSelectedPoint(
+            context = getApplication(),
+            latitude = clampedLat,
+            longitude = clampedLng,
+            altitude = DEFAULT_ALTITUDE_METERS,
+            engineMode = state.engineMode
+        )
+
         if (state.isSimulating && state.controlMode == ControlTabMode.FIXED_POINT) {
             pushLivePointUpdate(clampedLat, clampedLng, state)
         }
@@ -870,6 +942,14 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
                 feedbackMessage = null
             )
         }
+
+        OfflineSpoofStateStore.saveSelectedPoint(
+            context = getApplication(),
+            latitude = parsedLat,
+            longitude = parsedLng,
+            altitude = DEFAULT_ALTITUDE_METERS,
+            engineMode = state.engineMode
+        )
 
         if (wasSimulating && state.controlMode == ControlTabMode.FIXED_POINT) {
             pushLivePointUpdate(parsedLat, parsedLng, state)
@@ -1142,6 +1222,20 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
         when (latest.controlMode) {
             ControlTabMode.COVERAGE_RADIUS -> {
+                OfflineSpoofStateStore.saveActiveState(
+                    context = context,
+                    latitude = latest.coverageCenter.latitude,
+                    longitude = latest.coverageCenter.longitude,
+                    altitude = DEFAULT_ALTITUDE_METERS,
+                    bearing = 0f,
+                    speed = latest.selectedCoverageRadius.speedMetersPerSecond,
+                    isMockingActive = true,
+                    engineMode = latest.engineMode,
+                    activeMode = OfflineSpoofStateStore.MODE_COVERAGE_RADIUS,
+                    coverageRadiusMeters = latest.selectedCoverageRadius.meters,
+                    jitterEnabled = false,
+                    immediate = true
+                )
                 if (latest.engineMode != SpoofEngineMode.STANDARD_MOCK) {
                     XposedStateBridge.writeState(
                         context = context,
@@ -1169,6 +1263,20 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
                 val first = latest.routePoints[0]
                 val second = latest.routePoints[1]
                 val initialBearing = SimulationEngine.calculateBearingDegrees(first, second)
+                val initialSpeedMps = latest.speedKmh / 3.6f
+                OfflineSpoofStateStore.saveActiveState(
+                    context = context,
+                    latitude = first.latitude,
+                    longitude = first.longitude,
+                    altitude = DEFAULT_ALTITUDE_METERS,
+                    bearing = initialBearing,
+                    speed = initialSpeedMps,
+                    isMockingActive = true,
+                    engineMode = latest.engineMode,
+                    activeMode = OfflineSpoofStateStore.MODE_ROUTE,
+                    jitterEnabled = true,
+                    immediate = true
+                )
                 if (latest.engineMode != SpoofEngineMode.STANDARD_MOCK) {
                     XposedStateBridge.writeState(
                         context = context,
@@ -1178,7 +1286,7 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
                             longitude = first.longitude,
                             altitude = DEFAULT_ALTITUDE_METERS,
                             bearing = initialBearing,
-                            speedMps = latest.speedKmh / 3.6f,
+                            speedMps = initialSpeedMps,
                             accuracy = 3.8f,
                             jitterEnabled = true
                         )
@@ -1194,6 +1302,19 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
             }
 
             ControlTabMode.FIXED_POINT -> {
+                OfflineSpoofStateStore.saveActiveState(
+                    context = context,
+                    latitude = latest.targetPoint.latitude,
+                    longitude = latest.targetPoint.longitude,
+                    altitude = DEFAULT_ALTITUDE_METERS,
+                    bearing = 0f,
+                    speed = 0f,
+                    isMockingActive = true,
+                    engineMode = latest.engineMode,
+                    activeMode = OfflineSpoofStateStore.MODE_FIXED,
+                    jitterEnabled = true,
+                    immediate = true
+                )
                 if (latest.engineMode != SpoofEngineMode.STANDARD_MOCK) {
                     XposedStateBridge.writeState(
                         context = context,
@@ -1232,6 +1353,7 @@ class GpsAnthiViewModel(application: Application) : AndroidViewModel(application
 
     fun onStopClicked() {
         val context = getApplication<Application>()
+        OfflineSpoofStateStore.setMockingActive(context, false)
         XposedStateBridge.clearState(context)
         LocationSpooferService.stop(context)
         _uiState.update {

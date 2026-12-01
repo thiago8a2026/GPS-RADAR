@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Draw
@@ -244,6 +245,46 @@ fun TopCompactSearchAndModeBar(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun OfflineFixedGpsPill(
+    isSimulating: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (isSimulating) ActiveGreen else WarningAmber
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = DeepSpace.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+        modifier = modifier.testTag("badge_offline_gps_fixed")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Icon(
+                imageVector = Icons.Default.CloudOff,
+                contentDescription = "Sin conexión a internet",
+                tint = accent,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = "Modo Offline - GPS Fijo",
+                color = TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }
