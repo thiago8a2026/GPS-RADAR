@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <title>GPS ANTHI - Simulación GPS Nativa, Descarga APK y Portal de Licencias</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1507,16 +1510,55 @@
         try {
             app = initializeApp(FIREBASE_CONFIG);
             auth = getAuth(app);
-            db = getFirestore(app, FIREBASE_CONFIG.projectId ? FIRESTORE_DATABASE_ID : undefined);
+            auth.useDeviceLanguage();
+            db = getFirestore(app, FIRESTORE_DATABASE_ID);
         } catch (err) {
-            showBanner("authNoticeBanner", `Error inicializando Firebase Web: ${err.message}`, "error");
+            showBanner("authNoticeBanner", `Error inicializando Firebase Web (${err.code || "init"}): ${err.message}`, "error");
         }
 
         // ============================================================
         // FLUJO DE AUTENTICACIÓN CON GOOGLE
         // ============================================================
+        function handleAuthFailure(err) {
+            const code = err?.code || "error";
+            const msg = err?.message || "Error desconocido";
+
+            if (code === "auth/unauthorized-domain") {
+                showBanner(
+                    "authNoticeBanner",
+                    `Firebase rechazó el dominio "${window.location.hostname}" (${code}). Asegúrate de haber agregado "${window.location.hostname}" en Authentication -> Settings -> Authorized domains dentro del proyecto exacto "${FIREBASE_CONFIG.projectId}" (authDomain: ${FIREBASE_CONFIG.authDomain}).`,
+                    "error"
+                );
+                return;
+            }
+
+            if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+                showBanner(
+                    "authNoticeBanner",
+                    "Ventana de Google cerrada antes de completar el ingreso. Pulsa \"Continuar con Google\" para intentar nuevamente.",
+                    "info"
+                );
+                return;
+            }
+
+            if (code === "auth/operation-not-allowed") {
+                showBanner(
+                    "authNoticeBanner",
+                    `El proveedor Google no está habilitado en el proyecto "${FIREBASE_CONFIG.projectId}" (${code}).`,
+                    "error"
+                );
+                return;
+            }
+
+            showBanner("authNoticeBanner", `No se pudo iniciar sesión (${code}): ${msg}`, "error");
+        }
+
         async function handleGoogleSignIn() {
-            if (!auth) return;
+            if (!auth) {
+                showBanner("authNoticeBanner", "Firebase Auth aún no se ha inicializado en esta página.", "error");
+                return;
+            }
+
             const btn = document.getElementById("googleSignInBtn");
             btn.disabled = true;
             showBanner("authNoticeBanner", "", "info");
@@ -1527,18 +1569,22 @@
             try {
                 await signInWithPopup(auth, provider);
             } catch (err) {
-                if (err.code === "auth/popup-blocked") {
-                    await signInWithRedirect(auth, provider);
-                    return;
-                }
-                if (err.code === "auth/unauthorized-domain") {
-                    showBanner(
-                        "authNoticeBanner",
-                        `Dominio "${window.location.hostname}" no autorizado en Firebase Auth. Agrégalo en Firebase Console -> Authentication -> Settings -> Authorized domains.`,
-                        "error"
-                    );
-                } else if (err.code !== "auth/popup-closed-by-user" && err.code !== "auth/cancelled-popup-request") {
-                    showBanner("authNoticeBanner", `No se pudo iniciar sesión: ${err.message}`, "error");
+                const code = err?.code || "";
+                const shouldFallbackToRedirect =
+                    code === "auth/popup-blocked" ||
+                    code === "auth/operation-not-supported-in-this-environment" ||
+                    code === "auth/web-storage-unsupported";
+
+                if (shouldFallbackToRedirect) {
+                    try {
+                        showBanner("authNoticeBanner", "El navegador restringió la ventana emergente; redirigiendo a Google...", "info");
+                        await signInWithRedirect(auth, provider);
+                        return;
+                    } catch (redirectErr) {
+                        handleAuthFailure(redirectErr);
+                    }
+                } else {
+                    handleAuthFailure(err);
                 }
             } finally {
                 btn.disabled = false;
@@ -1548,6 +1594,7 @@
         async function handleSignOut() {
             if (!auth) return;
             await signOut(auth);
+            showBanner("authNoticeBanner", "", "info");
             showToast("Sesión cerrada");
         }
 
@@ -2267,7 +2314,17 @@
         // LISTENER DE SESIÓN FIREBASE AUTH
         // ============================================================
         if (auth) {
-            getRedirectResult(auth).catch(() => {});
+            getRedirectResult(auth)
+                .then((result) => {
+                    if (result && result.user) {
+                        showBanner("authNoticeBanner", "", "info");
+                    }
+                })
+                .catch((err) => {
+                    if (err && err.code && err.code !== "auth/null-user") {
+                        handleAuthFailure(err);
+                    }
+                });
             onAuthStateChanged(auth, async (user) => {
                 currentUser = user;
                 if (!user) {
