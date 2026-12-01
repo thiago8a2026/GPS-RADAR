@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-gpssette-f2a1260d-ad83-4183-ab23-2ab8e4971416",
+      "database": "(default)",
       "rules": "firestore.rules"
     }
   ],

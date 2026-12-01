@@ -1292,14 +1292,13 @@
             "anthi.master3@gmail.com": "ADMIN-MAESTRO3"
         };
 
-        const FIRESTORE_DATABASE_ID = "ai-studio-android-gpssette-f2a1260d-ad83-4183-ab23-2ab8e4971416";
-        const FIREBASE_CONFIG = {
-            apiKey: ["AIzaSyBHbboT1rqKTb", "v8qOYdQXxVmO9HjRHVdMk"].join(""),
-            authDomain: "gen-lang-client-0672643215.firebaseapp.com",
-            projectId: "gen-lang-client-0672643215",
-            storageBucket: "gen-lang-client-0672643215.firebasestorage.app",
-            messagingSenderId: "591032799159",
-            appId: "1:591032799159:android:0d88d3eafaf6c49101a232"
+        const firebaseConfig = {
+            apiKey: "AIzaSyBp7MiiOcu7Is8ztSt9uRhysEn0ft_HA2Y",
+            authDomain: "anthi-gps-faker.firebaseapp.com",
+            projectId: "anthi-gps-faker",
+            storageBucket: "anthi-gps-faker.firebasestorage.app",
+            messagingSenderId: "834965137783",
+            appId: "1:834965137783:web:2a3527ccfca1b20ed09972"
         };
 
         const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -1508,10 +1507,10 @@
         // INICIALIZACIÓN FIREBASE
         // ============================================================
         try {
-            app = initializeApp(FIREBASE_CONFIG);
+            app = initializeApp(firebaseConfig);
             auth = getAuth(app);
             auth.useDeviceLanguage();
-            db = getFirestore(app, FIRESTORE_DATABASE_ID);
+            db = getFirestore(app);
         } catch (err) {
             showBanner("authNoticeBanner", `Error inicializando Firebase Web (${err.code || "init"}): ${err.message}`, "error");
         }
@@ -1526,7 +1525,7 @@
             if (code === "auth/unauthorized-domain") {
                 showBanner(
                     "authNoticeBanner",
-                    `Firebase rechazó el dominio "${window.location.hostname}" (${code}). Asegúrate de haber agregado "${window.location.hostname}" en Authentication -> Settings -> Authorized domains dentro del proyecto exacto "${FIREBASE_CONFIG.projectId}" (authDomain: ${FIREBASE_CONFIG.authDomain}).`,
+                    `Firebase rechazó el dominio "${window.location.hostname}" (${code}). Asegúrate de haber agregado "${window.location.hostname}" en Authentication -> Settings -> Authorized domains dentro del proyecto "${firebaseConfig.projectId}" (authDomain: ${firebaseConfig.authDomain}).`,
                     "error"
                 );
                 return;
@@ -1544,7 +1543,7 @@
             if (code === "auth/operation-not-allowed") {
                 showBanner(
                     "authNoticeBanner",
-                    `El proveedor Google no está habilitado en el proyecto "${FIREBASE_CONFIG.projectId}" (${code}).`,
+                    `El proveedor Google no está habilitado en el proyecto "${firebaseConfig.projectId}" (${code}).`,
                     "error"
                 );
                 return;
