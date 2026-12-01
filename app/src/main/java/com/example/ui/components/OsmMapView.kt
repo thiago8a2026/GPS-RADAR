@@ -2,11 +2,13 @@ package com.example.ui.components
 
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Point
 import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -18,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.GpsAnthiApp
+import com.example.data.model.SavedLocation
 import com.example.navigation.LatLngPoint
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
@@ -32,6 +35,8 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import kotlin.math.abs
+import kotlin.math.hypot
 
 @Composable
 fun OsmMapView(
@@ -50,7 +55,10 @@ fun OsmMapView(
     onDrawStrokeMove: (LatLngPoint) -> Unit,
     onDrawStrokeEnd: () -> Unit,
     onZoomChanged: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    savedPlaces: List<SavedLocation> = emptyList(),
+    selectedSavedPlaceId: Long? = null,
+    onSavedPlaceMarkerClicked: (SavedLocation) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -61,11 +69,15 @@ fun OsmMapView(
     val currentOnDrawEnd by rememberUpdatedState(onDrawStrokeEnd)
     val currentOnZoomChanged by rememberUpdatedState(onZoomChanged)
     val currentIsDrawing by rememberUpdatedState(isDrawingRoute)
+    val currentSavedPlaces by rememberUpdatedState(savedPlaces)
+    val currentOnSavedPlaceClicked by rememberUpdatedState(onSavedPlaceMarkerClicked)
 
     var lastHandledRecenterNonce by remember { mutableIntStateOf(recenterNonce) }
     var lastHandledZoom by remember { mutableIntStateOf((zoomLevel * 10).toInt()) }
     var lastDrawnCircleKey by remember { mutableIntStateOf(0) }
     var lastRouteSignature by remember { mutableIntStateOf(0) }
+    var lastRenderedPlaces by remember { mutableStateOf<List<SavedLocation>?>(null) }
+    var lastRenderedSelectedId by remember { mutableStateOf<Long?>(null) }
 
     val mapView = remember {
         GpsAnthiApp.ensureOsmdroidConfigured(context.applicationContext)
@@ -79,6 +91,34 @@ fun OsmMapView(
             controller.setZoom(zoomLevel)
             controller.setCenter(GeoPoint(targetPoint.latitude, targetPoint.longitude))
         }
+    }
+
+    val savedLogoDrawable = remember(mapView) {
+        createSavedPlaceLogoDrawable(context, isSelected = false)
+    }
+    val selectedSavedLogoDrawable = remember(mapView) {
+        createSavedPlaceLogoDrawable(context, isSelected = true)
+    }
+    val activeTargetIdleDrawable = remember(mapView) {
+        createActiveTargetDrawable(context, isSimulating = false, overlapsSavedPlace = false)
+    }
+    val activeTargetSimDrawable = remember(mapView) {
+        createActiveTargetDrawable(context, isSimulating = true, overlapsSavedPlace = false)
+    }
+    val activeRingIdleDrawable = remember(mapView) {
+        createActiveTargetDrawable(context, isSimulating = false, overlapsSavedPlace = true)
+    }
+    val activeRingSimDrawable = remember(mapView) {
+        createActiveTargetDrawable(context, isSimulating = true, overlapsSavedPlace = true)
+    }
+    val markerAIcon = remember(mapView) {
+        createWaypointBadgeDrawable(context, label = "A", accentColor = Color.parseColor("#00F0FF"))
+    }
+    val markerBIcon = remember(mapView) {
+        createWaypointBadgeDrawable(context, label = "B", accentColor = Color.parseColor("#00E676"))
+    }
+    val coverageCenterIcon = remember(mapView) {
+        createWaypointBadgeDrawable(context, label = "", accentColor = Color.parseColor("#00F0FF"))
     }
 
     val routePolyline = remember(mapView) {
@@ -102,35 +142,79 @@ fun OsmMapView(
 
     val coverageCenterMarker = remember(mapView) {
         Marker(mapView).apply {
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            icon = coverageCenterIcon
+            infoWindow = null
             title = "Centro de cobertura"
-            alpha = 0.78f
+            alpha = 0.85f
             isEnabled = false
         }
     }
 
     val markerA = remember(mapView) {
         Marker(mapView).apply {
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            icon = markerAIcon
+            infoWindow = null
             title = "Punto A (Inicio)"
-            alpha = 0.85f
+            alpha = 0.92f
         }
     }
 
     val markerB = remember(mapView) {
         Marker(mapView).apply {
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            icon = markerBIcon
+            infoWindow = null
             title = "Punto B (Destino)"
-            alpha = 0.85f
+            alpha = 0.92f
+        }
+    }
+
+    val savedPlaceMarkers = remember(mapView) { mutableListOf<Marker>() }
+
+    val savedPlaceLabelsOverlay = remember(mapView) {
+        SavedPlaceLabelsOverlay(context).apply {
+            onPlaceTapped = { place ->
+                if (!currentIsDrawing) {
+                    currentOnSavedPlaceClicked(place)
+                }
+            }
         }
     }
 
     val marker = remember(mapView) {
+        val hitThresholdPx = 24f * context.resources.displayMetrics.density
+        val markerScreenPt = Point()
+        val placeScreenPt = Point()
         Marker(mapView).apply {
             position = GeoPoint(targetPoint.latitude, targetPoint.longitude)
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            icon = activeTargetIdleDrawable
+            infoWindow = null
             isDraggable = true
             title = "Pin GPS ANTHI"
+            setOnMarkerClickListener { clickedMarker, map ->
+                if (currentIsDrawing) return@setOnMarkerClickListener true
+                map.projection.toPixels(clickedMarker.position, markerScreenPt)
+                val matchingPlace = currentSavedPlaces.minByOrNull { place ->
+                    map.projection.toPixels(GeoPoint(place.latitude, place.longitude), placeScreenPt)
+                    hypot(
+                        (placeScreenPt.x - markerScreenPt.x).toDouble(),
+                        (placeScreenPt.y - markerScreenPt.y).toDouble()
+                    )
+                }?.takeIf { candidate ->
+                    map.projection.toPixels(GeoPoint(candidate.latitude, candidate.longitude), placeScreenPt)
+                    hypot(
+                        (placeScreenPt.x - markerScreenPt.x).toDouble(),
+                        (placeScreenPt.y - markerScreenPt.y).toDouble()
+                    ) <= hitThresholdPx
+                }
+                if (matchingPlace != null) {
+                    currentOnSavedPlaceClicked(matchingPlace)
+                }
+                true
+            }
             setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
                 override fun onMarkerDrag(marker: Marker) = Unit
 
@@ -215,6 +299,9 @@ fun OsmMapView(
         if (!mapView.overlays.contains(marker)) {
             mapView.overlays.add(marker)
         }
+        if (!mapView.overlays.contains(savedPlaceLabelsOverlay)) {
+            mapView.overlays.add(savedPlaceLabelsOverlay)
+        }
         if (!mapView.overlays.contains(freehandDrawOverlay)) {
             mapView.overlays.add(freehandDrawOverlay)
         }
@@ -233,6 +320,7 @@ fun OsmMapView(
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.removeMapListener(mapListener)
             runCatching { mapView.tileProvider.clearTileCache() }
+            savedPlaceMarkers.clear()
             mapView.overlays.clear()
             mapView.onDetach()
         }
@@ -270,7 +358,6 @@ fun OsmMapView(
                 }
                 coverageCenterMarker.isEnabled = true
                 coverageCenterMarker.position = centerGeo
-                coverageCenterMarker.snippet = "Centro • Radio ${coverageRadiusMeters} m"
             } else {
                 if (coverageCircle.isVisible) {
                     coverageCircle.isVisible = false
@@ -308,17 +395,62 @@ fun OsmMapView(
                 markerB.isEnabled = false
             }
 
-            // 4. Pin principal activo
+            // 4. Puntos guardados con el logotipo oficial GPS ANTHI y etiqueta superior limpia (solo nombre)
+            if (savedPlaces != lastRenderedPlaces || selectedSavedPlaceId != lastRenderedSelectedId) {
+                lastRenderedPlaces = savedPlaces
+                lastRenderedSelectedId = selectedSavedPlaceId
+
+                if (savedPlaceMarkers.isNotEmpty()) {
+                    view.overlays.removeAll(savedPlaceMarkers)
+                    savedPlaceMarkers.clear()
+                }
+
+                val activeMarkerIdx = view.overlays.indexOf(marker)
+                var insertIdx = if (activeMarkerIdx >= 0) activeMarkerIdx else view.overlays.size
+
+                for (place in savedPlaces) {
+                    val savedMarker = Marker(view).apply {
+                        position = GeoPoint(place.latitude, place.longitude)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = if (place.id == selectedSavedPlaceId) {
+                            selectedSavedLogoDrawable
+                        } else {
+                            savedLogoDrawable
+                        }
+                        isDraggable = false
+                        infoWindow = null
+                        setOnMarkerClickListener { _, _ ->
+                            if (!currentIsDrawing) {
+                                currentOnSavedPlaceClicked(place)
+                            }
+                            true
+                        }
+                    }
+                    savedPlaceMarkers.add(savedMarker)
+                    view.overlays.add(insertIdx, savedMarker)
+                    insertIdx++
+                }
+
+                savedPlaceLabelsOverlay.places = savedPlaces
+                savedPlaceLabelsOverlay.selectedPlaceId = selectedSavedPlaceId
+            }
+
+            // 5. Pin principal activo (sin marcador de lágrima)
             val geoPoint = GeoPoint(targetPoint.latitude, targetPoint.longitude)
             if (marker.position.latitude != geoPoint.latitude ||
                 marker.position.longitude != geoPoint.longitude
             ) {
                 marker.position = geoPoint
             }
-            marker.snippet = when {
-                isDrawingRoute -> "Desliza tu dedo para dibujar la ruta"
-                isSimulating -> "Simulando ubicación activa"
-                else -> "Toca el mapa o arrastra el pin"
+            val overlapsSaved = savedPlaces.any { place ->
+                abs(place.latitude - targetPoint.latitude) < 1e-4 &&
+                    abs(place.longitude - targetPoint.longitude) < 1e-4
+            }
+            marker.icon = when {
+                overlapsSaved && isSimulating -> activeRingSimDrawable
+                overlapsSaved -> activeRingIdleDrawable
+                isSimulating -> activeTargetSimDrawable
+                else -> activeTargetIdleDrawable
             }
 
             val targetZoomInt = (zoomLevel * 10).toInt()

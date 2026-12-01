@@ -41,6 +41,7 @@ import com.example.ui.components.PlaceSearchResultsCard
 import com.example.ui.components.QuickSavePlaceDialog
 import com.example.ui.components.RenameSavedPlaceDialog
 import com.example.ui.components.RoutePlannerPanel
+import com.example.ui.components.SavedPlaceDetailBottomSheet
 import com.example.ui.components.SavedPlacesBottomSheet
 import com.example.ui.components.StatusAndModePopoverCard
 import com.example.ui.components.TopCompactSearchAndModeBar
@@ -111,6 +112,10 @@ fun GpsAnthiMainScreen(
     val focusManager = LocalFocusManager.current
     var isStatusMenuOpen by rememberSaveable { mutableStateOf(false) }
     var activeBottomMenu by rememberSaveable { mutableStateOf(BottomMenuPanel.NONE) }
+    var selectedMapPlaceId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val selectedMapPlace = selectedMapPlaceId?.let { id ->
+        uiState.savedPlaces.firstOrNull { it.id == id }
+    }
 
     val showCoverageOverlay = uiState.controlMode == ControlTabMode.COVERAGE_RADIUS
     val showRouteOverlay = uiState.controlMode == ControlTabMode.ROAD_ROUTE ||
@@ -135,12 +140,14 @@ fun GpsAnthiMainScreen(
     }
 
     BackHandler(
-        enabled = isStatusMenuOpen ||
+        enabled = selectedMapPlace != null ||
+            isStatusMenuOpen ||
             activeBottomMenu != BottomMenuPanel.NONE ||
             uiState.isDrawingRoute ||
             uiState.hasSearchedPlaces
     ) {
         when {
+            selectedMapPlace != null -> selectedMapPlaceId = null
             uiState.isDrawingRoute -> onToggleDrawingRoute()
             isStatusMenuOpen -> isStatusMenuOpen = false
             activeBottomMenu != BottomMenuPanel.NONE -> activeBottomMenu = BottomMenuPanel.NONE
@@ -161,6 +168,14 @@ fun GpsAnthiMainScreen(
             recenterNonce = uiState.recenterNonce,
             isSimulating = uiState.isSimulating,
             isDrawingRoute = uiState.isDrawingRoute && uiState.controlMode == ControlTabMode.ROAD_ROUTE,
+            savedPlaces = uiState.savedPlaces,
+            selectedSavedPlaceId = selectedMapPlace?.id,
+            onSavedPlaceMarkerClicked = { place ->
+                focusManager.clearFocus()
+                isStatusMenuOpen = false
+                activeBottomMenu = BottomMenuPanel.NONE
+                selectedMapPlaceId = place.id
+            },
             onPinMoved = onPinMoved,
             onDrawStrokeStart = onDrawStrokeStart,
             onDrawStrokeMove = onDrawStrokeMove,
@@ -405,6 +420,34 @@ fun GpsAnthiMainScreen(
                 onNameChanged = onQuickSaveNameChanged,
                 onConfirm = onConfirmQuickSaveDialog,
                 onDismiss = onDismissQuickSaveDialog
+            )
+        }
+
+        if (selectedMapPlace != null) {
+            SavedPlaceDetailBottomSheet(
+                place = selectedMapPlace,
+                isSimulating = uiState.isSimulating,
+                onGoToPlace = {
+                    onGoToSavedPlace(selectedMapPlace)
+                    selectedMapPlaceId = null
+                },
+                onUseAsOrigin = {
+                    onUseSavedPlaceAsOrigin(selectedMapPlace)
+                    selectedMapPlaceId = null
+                },
+                onUseAsDestination = {
+                    onUseSavedPlaceAsDestination(selectedMapPlace)
+                    selectedMapPlaceId = null
+                },
+                onRenamePlace = {
+                    onStartRenamePlace(selectedMapPlace)
+                    selectedMapPlaceId = null
+                },
+                onDeletePlace = {
+                    onDeleteSavedPlace(selectedMapPlace)
+                    selectedMapPlaceId = null
+                },
+                onDismiss = { selectedMapPlaceId = null }
             )
         }
 
